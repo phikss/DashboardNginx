@@ -27,6 +27,7 @@ class Reader:
         self.node_count = meta["node_count"]
         self.record_size = meta["record_size"]
         self.ip_version = meta["ip_version"]
+        self.database_type = str(meta.get("database_type", ""))
         if self.record_size not in (24, 28, 32):
             raise ValueError("record_size non géré")
         self.tree_size = self.node_count * (self.record_size * 2 // 8)
@@ -145,6 +146,16 @@ class Reader:
             self._cache.clear()
         self._cache[ip] = rec
         return rec
+
+
+def attribution(reader):
+    """Mention de licence à afficher, selon la base (type MMDB) : MaxMind ou DB-IP."""
+    name = (reader.database_type if reader else "").lower()
+    if "dbip" in name or "db-ip" in name:
+        return "IP geolocation by DB-IP (db-ip.com), licence CC BY 4.0."
+    if "geolite" in name or "geoip" in name:
+        return "This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com"
+    return ""
 
 
 def open_db(path):

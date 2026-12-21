@@ -205,6 +205,7 @@ def build_detail(ip, limit):
 
     cs = crowdsec_decisions()
     bans = [d for d in cs["decisions"] if d.get("value") == ip]
+    reader = geo_reader()
 
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -217,6 +218,9 @@ def build_detail(ip, limit):
         "per_hour": sorted(hours.items(), key=lambda kv: sort_key(kv[0]))[-48:],
         "recent": recent,
         "crowdsec": {"error": cs["error"], "bans": bans},
+        "geo": geoip.locate(reader, ip) if reader else None,
+        "geo_ok": reader is not None,
+        "geo_attr": geoip.attribution(reader),
     }
 
 
@@ -278,6 +282,12 @@ def build_geo(limit, filters):
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "db_ok": reader is not None,
+        "geo_attr": geoip.attribution(reader),
+        "db_path": GEOIP_DB,
+        "db_exists": os.path.exists(GEOIP_DB),
+        "db_dir": os.path.dirname(GEOIP_DB),
+        "db_dir_files": (sorted(os.listdir(os.path.dirname(GEOIP_DB)))[:20]
+                         if os.path.isdir(os.path.dirname(GEOIP_DB)) else None),
         "zones": Counter(e["zone"] for e in all_entries).most_common(),
         "ip_count": len(ips),
         "unlocated": unlocated,
@@ -378,6 +388,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             key = ("ssr-summary", MAX_LINES, tuple(sorted(filters.items())))
             d = cached(key, lambda: build_summary(MAX_LINES, filters))
             page = ui.render_index(d, params).encode()
+            return self._send(200, page, "text/html; charset=utf-8", csp=True)
+
+        if url.path == "/geo/config":
+            theme = q.get("theme", [""])[0][:16]
+            raw = q.get("c", [""])[0][:200]
+            codes, invalid = [], []
+            for tok in re.split(r"[\s,;]+", raw.upper()):
+                if not tok:
+                    continue
+                if re.fullmatch(r"[A-Z]{2}", tok):
+                    if tok not in codes:
+                        codes.append(tok)
+                else:
+                    invalid.append(tok[:10])
+            codes = codes[:50]
+            page = ui.render_geo_config(codes, invalid[:10], theme).encode()
             return self._send(200, page, "text/html; charset=utf-8", csp=True)
 
         if url.path == "/geo":

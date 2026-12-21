@@ -55,3 +55,5 @@ La page `/geo` affiche les pays, les villes et les IP les plus actives. Elle lit
 3. Redéploie. Sans la base, la page Géo affiche un message et le reste du dashboard fonctionne.
 
 Le dossier `geoip/` et les `.mmdb` ne doivent pas être commités (voir `.gitignore`).
+
+Alternative sans compte : DB-IP Lite (licence CC BY 4.0, mise à jour mensuelle). Télécharge `dbip-city-lite-AAAA-MM.mmdb.gz` sur download.db-ip.com, décompresse-le dans `geoip/` et règle `GEOIP_DB` sur son chemin. La mention de licence s'adapte à la base.

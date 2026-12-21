@@ -141,6 +141,8 @@ a.ipl:hover { text-decoration: underline; text-underline-offset: 3px; }
 .map .grat { stroke: var(--line); stroke-width: .12; fill: none; }
 .map circle { fill: var(--accent); fill-opacity: .8; stroke: var(--bg); stroke-width: .25; }
 .map circle:hover { fill-opacity: 1; stroke: var(--text); }
+pre.conf { margin: 0; padding: 16px; background: var(--field); border: 1px solid var(--line); border-radius: 6px;
+           font: 13px/1.6 var(--mono); overflow-x: auto; white-space: pre; }
 .count { color: var(--dim); font-size: 12px; margin: 12px 0 0; }
 .msg { color: var(--dim); font-size: 14px; margin: 16px 0; }
 .msg.err { color: var(--muted); }
@@ -408,6 +410,20 @@ def render_detail(d, ip, theme=""):
     else:
         verdict = '<p class="msg"><span class="status none">Aucun ban actif</span></p>'
 
+    geo = d.get("geo")
+    if geo:
+        where = ", ".join(x for x in (geo.get("city"), geo.get("country")) if x) or geo.get("cc", "")
+        coords = ""
+        if geo.get("lat") is not None and geo.get("lon") is not None:
+            coords = f' · {geo["lat"]:.2f}, {geo["lon"]:.2f}'
+        verdict += f'<p class="msg">Localisation : {esc(where)} ({esc(geo.get("cc", ""))}){esc(coords)}</p>'
+        if d.get("geo_attr"):
+            verdict += f'<p class="count">{esc(d["geo_attr"])}</p>'
+    elif not d.get("geo_ok", True):
+        verdict += '<p class="msg">Localisation indisponible : base GeoIP absente.</p>'
+    else:
+        verdict += '<p class="msg">Localisation inconnue pour cette IP.</p>'
+
     if not d["total"]:
         body = lookup + summary + verdict + '<p class="msg">Aucune requête pour cette IP dans les logs analysés.</p>'
         return _page("Détail IP", "ip", body, d["generated_at"], theme=theme, toggle=toggle)
@@ -465,14 +481,24 @@ def render_geo(d, p):
     )
 
     if not d["db_ok"]:
+        files = d.get("db_dir_files")
+        if files is None:
+            listing = f"Le dossier {d.get('db_dir', '')} n'existe pas dans le conteneur."
+        elif not files:
+            listing = f"Le dossier {d.get('db_dir', '')} existe mais il est vide."
+        else:
+            listing = f"Contenu de {d.get('db_dir', '')} : {', '.join(files)}."
+        found = "présent" if d.get("db_exists") else "introuvable"
         body = top + (
-            '<p class="msg err">Base GeoIP absente. Place GeoLite2-City.mmdb dans le dossier '
-            "geoip/ de l'hôte (voir le README).</p>"
-        )
+            '<p class="msg err">Base GeoIP inutilisable. Fichier attendu : '
+            f'{esc(d.get("db_path", ""))} ({found}). {esc(listing)}</p>'
+            '<p class="msg">Place GeoLite2-City.mmdb dans le dossier geoip/ à côté du compose, '
+            "ou règle GEOIP_DIR dans .env vers le dossier qui le contient, puis redéploie (voir le README).</p>"
+        ) + render_block_form(theme)
         return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
 
     if not d["top_ips"]:
-        body = top + '<p class="msg">Aucune requête pour ces filtres.</p>'
+        body = top + '<p class="msg">Aucune requête pour ces filtres.</p>' + render_block_form(theme)
         return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
 
     n_countries = len(d["countries"])
@@ -539,13 +565,11 @@ def render_geo(d, p):
         f"<tbody>{ip_rows}</tbody></table></div></div>"
     )
 
-    attribution = (
-        '<p class="count">This product includes GeoLite2 data created by MaxMind, '
-        'available from https://www.maxmind.com</p>'
-    )
+    attribution = f'<p class="count">{esc(d.get("geo_attr", ""))}</p>' if d.get("geo_attr") else ""
     body = (
         top + summary + period_bar + render_map(d["points"]) + countries
         + f'<section class="pair">{cities}{ips}</section>'
+        + render_block_form(theme)
         + attribution
     )
     return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
@@ -579,3 +603,68 @@ def render_map(points):
         f'<path class="grat" d="{"".join(grat)}"/>'
         f"{plot}</svg></figure></section>"
     )
+
+
+NGINX_MMDB = "/etc/nginx/geoip/GeoLite2-City.mmdb"  # chemin vu depuis nginx (NPMplus)
+
+
+def nginx_geo_block(codes, mmdb=NGINX_MMDB):
+    """Texte nginx de blocage par pays. Aucune écriture : l'utilisateur le colle lui-même."""
+    lines = [
+        "# Blocage par pays, généré par le dashboard. Rien n'est appliqué automatiquement.",
+        "# 1) Bloc http : module ngx_http_geoip2 requis, base GeoLite2-City visible par nginx.",
+        f"geoip2 {mmdb} {{",
+        "    $geoip2_country_code country iso_code;",
+        "}",
+        "",
+        "map $geoip2_country_code $geo_blocked {",
+        "    default 0;",
+    ]
+    lines += [f"    {c} 1;" for c in codes]
+    lines += [
+        "}",
+        "",
+        "# 2) Bloc server de l'hôte à protéger :",
+        "if ($geo_blocked) {",
+        "    return 403;",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def render_block_form(theme=""):
+    return (
+        '<section><div class="sec-head"><h2>Blocage par pays</h2>'
+        '<span class="dim">config nginx à copier</span></div>'
+        '<form class="top" method="get" action="/geo/config" style="margin-top:0">'
+        f'{_hidden({"theme": theme})}'
+        '<label>Codes pays à bloquer<input class="mono" name="c" placeholder="CN RU KP" autocomplete="off"></label>'
+        '<button type="submit">Générer la config nginx</button></form></section>'
+    )
+
+
+def render_geo_config(codes, invalid, theme=""):
+    toggle = _url("/geo/config", {"c": ",".join(codes), "theme": "" if _is_day(theme) else "jour"})
+    back = _url("/geo", {"theme": theme})
+    if not codes:
+        body = (
+            '<p class="summary">Aucun pays à bloquer.</p>'
+            f'<p class="msg">Saisis des codes ISO à deux lettres (ex. CN, RU, KP). '
+            f'<a href="{esc(back)}">Retour à la page Géo</a></p>'
+        )
+        return _page("Config nginx", "geo", body, "", theme=theme, toggle=toggle)
+    bad = ""
+    if invalid:
+        bad = f'<p class="msg err">Codes ignorés (format ISO à deux lettres attendu) : {esc(", ".join(invalid))}</p>'
+    body = (
+        f'<p class="summary">Blocage de <b>{len(codes)}</b> pays : {esc(", ".join(codes))}.</p>'
+        + bad
+        + '<section><div class="sec-head"><h2>Configuration nginx</h2></div>'
+        + f'<pre class="conf">{esc(nginx_geo_block(codes))}</pre></section>'
+        + '<section><div class="sec-head"><h2>Avant de coller</h2></div>'
+        + '<p class="msg">Le module ngx_http_geoip2 doit être présent dans nginx, et la base GeoLite2 '
+        + "montée dans le conteneur NPMplus au chemin indiqué. Le blocage se base sur l'IP de connexion "
+        + "($remote_addr) : derrière un autre relais, elle peut être celle du relais.</p>"
+        + f'<p class="msg"><a href="{esc(back)}">Retour à la page Géo</a></p></section>'
+    )
+    return _page("Config nginx", "geo", body, "", theme=theme, toggle=toggle)
