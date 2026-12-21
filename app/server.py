@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 # python -I ne met pas le dossier du script dans sys.path : on l'ajoute explicitement
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geoip  # noqa: E402
+import geoupdate  # noqa: E402
 import ui  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8088"))
@@ -33,8 +34,10 @@ CS_KEY = os.environ.get("CROWDSEC_BOUNCER_KEY", "")
 DASH_USER = os.environ.get("DASH_USER", "admin")
 DASH_PASSWORD = os.environ.get("DASH_PASSWORD", "")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-GEOIP_DB = os.environ.get("GEOIP_DB", "/geoip/GeoLite2-City.mmdb")  # base MaxMind, optionnelle
+GEOIP_DB = os.environ.get("GEOIP_DB", "/geoip/dbip-city-lite.mmdb")  # base IP -> pays/ville
+GEOIP_AUTO = os.environ.get("GEOIP_AUTO", "1") != "0"  # téléchargement DB-IP au démarrage
 _geo_reader = None
+_geo_mtime = None
 
 # Format NPMplus (access.log) :
 #   [date] domaine ip temps_reponse "METHODE /chemin HTTP/x" statut octets ...
@@ -225,10 +228,16 @@ def build_detail(ip, limit):
 
 
 def geo_reader():
-    """Ouvre la base GeoIP à la demande. Absente : la page Géo l'indique, le reste marche."""
-    global _geo_reader
-    if _geo_reader is None:
+    """Ouvre la base à la demande, et la rouvre si le fichier a été remplacé (mise à jour)."""
+    global _geo_reader, _geo_mtime
+    try:
+        mtime = os.path.getmtime(GEOIP_DB)
+    except OSError:
+        _geo_reader, _geo_mtime = None, None
+        return None
+    if _geo_reader is None or mtime != _geo_mtime:
         _geo_reader = geoip.open_db(GEOIP_DB)
+        _geo_mtime = mtime
     return _geo_reader
 
 
@@ -282,6 +291,7 @@ def build_geo(limit, filters):
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "db_ok": reader is not None,
+        "download": geoupdate.snapshot(),
         "geo_attr": geoip.attribution(reader),
         "db_path": GEOIP_DB,
         "db_exists": os.path.exists(GEOIP_DB),
@@ -452,6 +462,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
+    geoupdate.start_background(GEOIP_DB, enabled=GEOIP_AUTO)
     handler = functools.partial(Handler, directory=STATIC)
     server = http.server.ThreadingHTTPServer((HOST, PORT), handler)
     print(f"nginx-sec-dashboard sur {HOST}:{PORT}", flush=True)

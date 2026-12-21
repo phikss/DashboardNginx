@@ -20,7 +20,8 @@ services:
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?Définir CROWDSEC_BOUNCER_KEY dans .env}
       DASH_USER: ${DASH_USER:-admin}
       DASH_PASSWORD: ${DASH_PASSWORD:?Définir DASH_PASSWORD dans .env}
-      GEOIP_DB: ${GEOIP_DB:-/geoip/GeoLite2-City.mmdb}
+      GEOIP_DB: ${GEOIP_DB:-/geoip/dbip-city-lite.mmdb}
+      GEOIP_AUTO: ${GEOIP_AUTO:-1}
     volumes:
       # Mêmes logs NPMplus que ceux montés dans CrowdSec, en lecture seule
       - type: volume
@@ -29,11 +30,11 @@ services:
         read_only: true
         volume:
           subpath: ${NPM_LOGS_SUBPATH:-nginx/logs}
-      # Base GeoLite2 (MaxMind), optionnelle : sans elle, la page Géo l'indique
+      # Base DB-IP Lite téléchargée au démarrage (GEOIP_AUTO=0 pour la désactiver).
+      # Inscriptible : le dashboard y écrit la base téléchargée.
       - type: bind
         source: ${GEOIP_DIR:-./geoip}
         target: /geoip
-        read_only: true
     read_only: true
     tmpfs:
       - /tmp

@@ -492,8 +492,9 @@ def render_geo(d, p):
         body = top + (
             '<p class="msg err">Base GeoIP inutilisable. Fichier attendu : '
             f'{esc(d.get("db_path", ""))} ({found}). {esc(listing)}</p>'
-            '<p class="msg">Place GeoLite2-City.mmdb dans le dossier geoip/ à côté du compose, '
-            "ou règle GEOIP_DIR dans .env vers le dossier qui le contient, puis redéploie (voir le README).</p>"
+            f'<p class="msg">{esc(d.get("download", {}).get("message", ""))}</p>'
+            '<p class="msg">La base DB-IP Lite se télécharge toute seule au démarrage. '
+            "Recharge la page dans quelques minutes. Si ça échoue, le message ci-dessus indique la cause.</p>"
         ) + render_block_form(theme)
         return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
 
