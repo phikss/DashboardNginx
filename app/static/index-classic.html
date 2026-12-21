@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reverse proxy · sécurité</title>
+<style>
+  :root {
+    --bg: #16181b;
+    --surface: #1d2024;
+    --line: #2b3036;
+    --text: #e6e3dc;
+    --muted: #8d939b;
+    --mute-2: #5f656d;
+    --ban: #e5654d;
+    --scan: #d9a441;
+    --ok: #7fb58a;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  :focus-visible { outline: 2px solid var(--scan); outline-offset: 2px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+
+  .bar { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+         padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  .bar h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .meta.err { color: var(--ban); }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+  .kpi { padding: 16px 24px; border-right: 1px solid var(--line); }
+  .kpi:last-child { border-right: 0; }
+  .kpi .v { font: 600 26px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .kpi .l { margin-top: 6px; color: var(--muted); font-size: 12px; }
+  .kpi.ban .v { color: var(--ban); }
+  .kpi.scan .v { color: var(--scan); }
+
+  .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 0; }
+  .panel { padding: 18px 24px 22px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .panel:nth-child(odd) { border-right: 1px solid var(--line); }
+  .span-2 { grid-column: 1 / -1; }
+  .panel:nth-child(odd):not(.span-2) { border-right: 1px solid var(--line); }
+  .panel h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .panel .hint { color: var(--mute-2); font-size: 12px; font-family: var(--mono); }
+
+  /* Graphique horaire */
+  .chart { display: flex; align-items: flex-end; gap: 2px; height: 130px; }
+  .chart .col { flex: 1; min-height: 2px; background: #4b5763; }
+  .chart .col.hot { background: var(--scan); }
+  .axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--mute-2);
+          font: 11px var(--mono); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 8px 6px 0; text-align: left; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { color: var(--mute-2); font-weight: 500; font-size: 12px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.ip, td.path, td.mono { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+  .tag { font: 11px var(--mono); padding: 1px 6px; border: 1px solid currentColor; border-radius: 2px; }
+  .tag.ban { color: var(--ban); }
+  .tag.none { color: var(--mute-2); border-color: transparent; padding-left: 0; }
+  .empty { color: var(--mute-2); font-style: italic; padding: 8px 0; }
+  .error { color: var(--ban); padding: 8px 0; }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .kpi:nth-child(2) { border-right: 0; }
+    .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+    .grid { grid-template-columns: 1fr; }
+    .panel:nth-child(odd) { border-right: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>Reverse proxy · sécurité</h1>
+  <span class="meta" id="status">chargement…</span>
+</header>
+
+<section class="kpis" aria-label="Indicateurs">
+  <div class="kpi"><div class="v" id="k-lines">–</div><div class="l">Requêtes analysées</div></div>
+  <div class="kpi"><div class="v" id="k-err">–</div><div class="l">Erreurs 4xx / 5xx</div></div>
+  <div class="kpi scan"><div class="v" id="k-susp">–</div><div class="l">IP qui sondent des chemins</div></div>
+  <div class="kpi ban"><div class="v" id="k-bans">–</div><div class="l">Décisions CrowdSec actives</div></div>
+</section>
+
+<main class="grid">
+  <section class="panel span-2" aria-labelledby="h-hours">
+    <h2 id="h-hours">Trafic par heure</h2>
+    <div class="chart" id="hours" role="img" aria-label="Requêtes par heure"></div>
+    <div class="axis"><span id="ax-start"></span><span id="ax-end"></span></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-dec">
+    <h2 id="h-dec">Bans actifs</h2>
+    <div id="decisions"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-scan">
+    <h2 id="h-scan">Chemins de scan</h2>
+    <div id="susp"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-ips">
+    <h2 id="h-ips">Top IP</h2>
+    <div id="topips"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-errs">
+    <h2 id="h-errs">Erreurs par IP</h2>
+    <div id="errips"></div>
+  </section>
+
+  <section class="panel span-2" aria-labelledby="h-paths">
+    <h2 id="h-paths">Chemins les plus demandés</h2>
+    <div id="toppaths"></div>
+  </section>
+</main>
+
+<script>
+// Les données viennent des logs, contrôlés par un attaquant : uniquement textContent, jamais innerHTML.
+const $ = id => document.getElementById(id);
+
+function node(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+function message(text, cls) { return node("div", text, cls || "empty"); }
+
+// rows : tableau de tableaux. Une cellule peut être un Node déjà construit.
+function table(headers, rows, opts = {}) {
+  if (!rows.length) return message(opts.empty || "Aucune donnée");
+  const t = node("table");
+  const thead = node("tr");
+  headers.forEach((h, i) => thead.appendChild(node("th", h, opts.num && opts.num.includes(i) ? "n" : "")));
+  t.appendChild(thead);
+  rows.forEach(r => {
+    const tr = node("tr");
+    r.forEach((c, i) => {
+      const cls = [opts.num && opts.num.includes(i) ? "n" : "", opts.mono && opts.mono.includes(i) ? "mono" : ""].join(" ").trim();
+      const td = node("td", c instanceof Node ? "" : c, cls);
+      if (c instanceof Node) td.appendChild(c);
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  return t;
+}
+
+function crowdsecTag(banned) {
+  return banned ? node("span", "banni", "tag ban") : node("span", "—", "tag none");
+}
+
+function renderHours(pairs) {
+  const box = $("hours");
+  box.replaceChildren();
+  if (!pairs.length) { box.appendChild(message("Aucune donnée")); $("ax-start").textContent = ""; $("ax-end").textContent = ""; return; }
+  const max = Math.max(...pairs.map(p => p[1]));
+  const peak = pairs.reduce((a, b) => (b[1] > a[1] ? b : a));
+  pairs.forEach(([t, v]) => {
+    const c = node("div", "", "col" + (v === peak[1] ? " hot" : ""));
+    c.style.height = Math.max(2, (v / max) * 100) + "%";
+    c.title = t + " : " + v + " requêtes";
+    box.appendChild(c);
+  });
+  $("ax-start").textContent = pairs[0][0];
+  $("ax-end").textContent = pairs[pairs.length - 1][0] + " · pic " + peak[1];
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/summary", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    const L = d.logs;
+    const cs = d.crowdsec;
+    const errTotal = (L.status_classes["4xx"] || 0) + (L.status_classes["5xx"] || 0);
+    const bannedIps = new Set(cs.decisions.map(x => x.value));
+
+    $("k-lines").textContent = L.lines_parsed;
+    $("k-err").textContent = errTotal;
+    $("k-susp").textContent = L.suspicious_by_ip.length;
+    $("k-bans").textContent = cs.error ? "—" : cs.decisions.length;
+
+    renderHours(L.per_hour);
+
+    // Bans actifs
+    if (cs.error) {
+      $("decisions").replaceChildren(message("CrowdSec injoignable : " + cs.error, "error"));
+    } else {
+      $("decisions").replaceChildren(table(
+        ["IP", "Scénario", "Durée"],
+        cs.decisions.map(x => [
+          node("span", x.value, "mono"),
+          x.scenario || "—",
+          x.duration || "—",
+        ]),
+        { empty: "Aucun ban actif.", mono: [] }
+      ));
+    }
+
+    // Chemins de scan avec statut CrowdSec
+    $("susp").replaceChildren(table(
+      ["IP", "Requêtes", "CrowdSec"],
+      L.suspicious_by_ip.map(([ip, n]) => [node("span", ip, "mono"), n, crowdsecTag(bannedIps.has(ip))]),
+      { num: [1], empty: "Aucun scan détecté." }
+    ));
+
+    $("topips").replaceChildren(table(
+      ["IP", "Requêtes", "CrowdSec"],
+      L.top_ips.map(([ip, n]) => [node("span", ip, "mono"), n, crowdsecTag(bannedIps.has(ip))]),
+      { num: [1], empty: "Aucune requête." }
+    ));
+
+    $("errips").replaceChildren(table(
+      ["IP", "Erreurs", "CrowdSec"],
+      L.errors_by_ip.map(([ip, n]) => [node("span", ip, "mono"), n, crowdsecTag(bannedIps.has(ip))]),
+      { num: [1], empty: "Aucune erreur." }
+    ));
+
+    $("toppaths").replaceChildren(table(
+      ["Chemin", "Requêtes"],
+      L.top_paths.map(([p, n]) => [node("span", p, "mono"), n]),
+      { num: [1], empty: "Aucune requête." }
+    ));
+
+    const meta = $("status");
+    meta.classList.toggle("err", !!cs.error);
+    meta.textContent = d.generated_at + (cs.error ? " · CrowdSec KO" : " · CrowdSec OK");
+  } catch (e) {
+    const meta = $("status");
+    meta.classList.add("err");
+    meta.textContent = "erreur : " + e.message;
+  }
+}
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

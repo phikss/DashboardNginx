@@ -1,0 +1,243 @@
+"""Dashboard de sécurité pour reverse proxy (NPMplus / nginx + CrowdSec).
+
+Aucune dépendance externe. Lecture seule : ne modifie jamais les logs ni CrowdSec.
+"""
+import base64
+import functools
+import glob
+import hmac
+import http.server
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
+
+PORT = int(os.environ.get("PORT", "8088"))
+HOST = os.environ.get("HOST", "127.0.0.1")
+LOG_GLOB = os.environ.get("LOG_GLOB", "/logs/*.log")
+MAX_LINES = int(os.environ.get("MAX_LINES", "20000"))  # lignes lues par fichier
+CS_URL = os.environ.get("CROWDSEC_LAPI_URL", "http://127.0.0.1:8080").rstrip("/")
+CS_KEY = os.environ.get("CROWDSEC_BOUNCER_KEY", "")
+DASH_USER = os.environ.get("DASH_USER", "admin")
+DASH_PASSWORD = os.environ.get("DASH_PASSWORD", "")
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+# Format combined-like : IP ... [date] ... "METHODE /chemin" STATUT
+# Valider avec un vrai log NPMplus si le format diffère.
+LINE_RE = re.compile(
+    r'^(?P<ip>\S+) .*?\[(?P<time>[^\]]+)\] .*?"(?P<method>[A-Z]+) (?P<path>\S*)[^"]*" (?P<status>\d{3})'
+)
+
+# Chemins typiques de scans automatisés
+SUSPICIOUS_RE = re.compile(
+    r"(\.env|\.git|wp-login|xmlrpc\.php|phpmyadmin|/\.\./|%2e%2e|\.php|/cgi-bin|/boaform|/actuator)",
+    re.IGNORECASE,
+)
+
+CLS_RE = re.compile(r"^[2-5]xx$")
+
+
+def tail_lines(path, limit):
+    """Renvoie les `limit` dernières lignes non vides d'un fichier."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        pos = f.tell()
+        data = b""
+        while pos > 0 and data.count(b"\n") <= limit:
+            read = min(65536, pos)
+            pos -= read
+            f.seek(pos)
+            data = f.read(read) + data
+    lines = [l.decode("utf-8", "replace") for l in data.split(b"\n") if l.strip()]
+    return lines[-limit:]
+
+
+def zone_of(path):
+    """Zone = domaine/proxy host, déduit du nom du fichier (proxy-host-3_access.log -> proxy-host-3)."""
+    name = os.path.basename(path)
+    if name.endswith(".log"):
+        name = name[:-4]
+    if name.endswith("_access"):
+        name = name[:-7]
+    return name
+
+
+def read_access(limit):
+    entries = []
+    for path in sorted(glob.glob(LOG_GLOB)):
+        try:
+            lines = tail_lines(path, limit)
+        except OSError:
+            continue
+        zone = zone_of(path)
+        for line in lines:
+            m = LINE_RE.match(line)
+            if m:
+                e = m.groupdict()
+                e["zone"] = zone
+                entries.append(e)
+    return entries
+
+
+def parse_time(s):
+    try:
+        return datetime.strptime(s, "%d/%b/%Y:%H:%M:%S %z")
+    except ValueError:
+        return None
+
+
+def apply_filters(entries, f):
+    out = entries
+    if f.get("zone"):
+        out = [e for e in out if e["zone"] == f["zone"]]
+    if f.get("cls"):
+        out = [e for e in out if e["status"][0] == f["cls"][0]]
+    if f.get("ip"):
+        out = [e for e in out if e["ip"] == f["ip"]]
+    if f.get("hours"):
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=f["hours"])
+        out = [e for e in out if (t := parse_time(e["time"])) and t >= cutoff]
+    return out
+
+
+def crowdsec_decisions():
+    """Décisions actives (bans) via l'API LAPI, avec la clé bouncer."""
+    if not CS_KEY:
+        return {"error": "CROWDSEC_BOUNCER_KEY non défini", "decisions": []}
+    req = urllib.request.Request(
+        CS_URL + "/v1/decisions",
+        headers={"X-Api-Key": CS_KEY, "User-Agent": "nginx-sec-dashboard"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.loads(r.read() or b"null")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"error": str(e), "decisions": []}
+    return {"error": None, "decisions": data or []}
+
+
+def hour_key(time_str):
+    return time_str[:14]  # ex. 21/Dec/2026:10
+
+
+def build_summary(limit, filters):
+    all_entries = read_access(limit)
+    zones = Counter(e["zone"] for e in all_entries)  # liste des zones, sans filtre
+    entries = apply_filters(all_entries, filters)
+
+    ips = Counter(e["ip"] for e in entries)
+    paths = Counter(e["path"].split("?")[0] for e in entries)
+    classes = Counter(e["status"][0] + "xx" for e in entries)
+    errors_by_ip = Counter(e["ip"] for e in entries if e["status"][0] in "45")
+    suspicious_by_ip = Counter(e["ip"] for e in entries if SUSPICIOUS_RE.search(e["path"]))
+
+    # Requêtes par heure, triées chronologiquement
+    hours = Counter(hour_key(e["time"]) for e in entries)
+    def sort_key(k):
+        try:
+            return datetime.strptime(k, "%d/%b/%Y:%H")
+        except ValueError:
+            return datetime.min
+    per_hour = sorted(hours.items(), key=lambda kv: sort_key(kv[0]))[-48:]
+
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "filters": filters,
+        "zones": zones.most_common(),
+        "logs": {
+            "lines_total": len(all_entries),
+            "lines_parsed": len(entries),
+            "status_classes": dict(classes),
+            "top_ips": ips.most_common(15),
+            "top_paths": paths.most_common(15),
+            "errors_by_ip": errors_by_ip.most_common(15),
+            "suspicious_by_ip": suspicious_by_ip.most_common(15),
+            "per_hour": per_hour,
+        },
+        "crowdsec": crowdsec_decisions(),
+    }
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass  # pas de log par requête
+
+    def _auth_ok(self):
+        if not DASH_PASSWORD:
+            return True
+        hdr = self.headers.get("Authorization", "")
+        if not hdr.startswith("Basic "):
+            return False
+        try:
+            user, pwd = base64.b64decode(hdr[6:]).decode().split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            return False
+        return hmac.compare_digest(user, DASH_USER) and hmac.compare_digest(pwd, DASH_PASSWORD)
+
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _filters_from(self, q):
+        f = {}
+        zone = q.get("zone", [""])[0][:100]
+        if zone:
+            f["zone"] = zone
+        cls = q.get("cls", [""])[0]
+        if CLS_RE.match(cls):
+            f["cls"] = cls
+        ip = q.get("ip", [""])[0][:64]
+        if ip:
+            f["ip"] = ip
+        try:
+            hours = int(q.get("hours", ["0"])[0])
+        except ValueError:
+            hours = 0
+        if hours > 0:
+            f["hours"] = min(hours, 24 * 90)
+        return f
+
+    def do_GET(self):
+        if not self._auth_ok():
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="nginx-sec-dashboard"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+
+        if url.path == "/api/summary":
+            try:
+                limit = int(q.get("limit", [str(MAX_LINES)])[0])
+            except ValueError:
+                limit = MAX_LINES
+            limit = max(100, min(limit, 200000))
+            body = json.dumps(build_summary(limit, self._filters_from(q)), default=str).encode()
+            return self._send(200, body, "application/json")
+
+        if url.path == "/api/health":
+            return self._send(200, b'{"ok":true}', "application/json")
+
+        return super().do_GET()
+
+
+def main():
+    handler = functools.partial(Handler, directory=STATIC)
+    server = http.server.ThreadingHTTPServer((HOST, PORT), handler)
+    print(f"nginx-sec-dashboard sur {HOST}:{PORT}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

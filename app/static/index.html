@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reverse proxy</title>
+<style>
+  :root {
+    --bg: #fafaf7;
+    --text: #1c1c1a;
+    --muted: #8a8a84;
+    --line: #e6e5df;
+    --ban: #b4412f;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
+
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .head h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .stamp { color: var(--muted); font: 12px var(--mono); }
+  .stamp.err { color: var(--ban); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 24px 0 0; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+  .filters label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+  .filters select, .filters input {
+    font: 14px var(--sans); color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-width: 140px;
+  }
+  .filters input.mono { font-family: var(--mono); }
+  .filters button { align-self: flex-end; font: 13px var(--sans); padding: 7px 12px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; }
+  .filters button:hover { border-color: var(--text); }
+
+  .summary { margin: 28px 0 40px; font-size: 22px; line-height: 1.4; }
+  .summary b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .summary .ban { color: var(--ban); }
+
+  section { margin-top: 44px; }
+  h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: -8px 0 14px; }
+
+  .spark { width: 100%; height: 90px; display: block; }
+  .spark line { stroke: var(--line); }
+  .spark polyline { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+  .spark circle { fill: var(--ban); }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font: 12px var(--mono); margin-top: 6px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 9px 0; text-align: left; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.ip { font: 13px var(--mono); }
+  .ban { color: var(--ban); }
+  .dim { color: var(--muted); }
+
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { display: grid; grid-template-columns: 1fr auto auto; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .list .ip { font: 13px var(--mono); }
+  .list .why { color: var(--muted); font-size: 13px; }
+  .list .dur { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+
+  .msg { color: var(--muted); font-style: italic; padding: 10px 0; }
+  .msg.err { color: var(--ban); font-style: normal; }
+
+  @media (max-width: 600px) {
+    .summary { font-size: 18px; }
+    th.hide, td.hide { display: none; }
+    .filters select, .filters input { min-width: 0; width: 100%; }
+    .filters label { flex: 1 1 140px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="head">
+    <h1>Reverse proxy</h1>
+    <span class="stamp" id="stamp">chargement…</span>
+  </header>
+
+  <form class="filters" id="filters" aria-label="Filtres">
+    <label>Zone
+      <select name="zone" id="f-zone"><option value="">Toutes</option></select>
+    </label>
+    <label>Statut
+      <select name="cls">
+        <option value="">Tous</option>
+        <option value="2xx">2xx</option>
+        <option value="3xx">3xx</option>
+        <option value="4xx">4xx</option>
+        <option value="5xx">5xx</option>
+      </select>
+    </label>
+    <label>IP
+      <input name="ip" class="mono" placeholder="203.0.113.5" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Période
+      <select name="hours">
+        <option value="0">Tout</option>
+        <option value="1">1 h</option>
+        <option value="6">6 h</option>
+        <option value="24">24 h</option>
+      </select>
+    </label>
+  </form>
+
+  <p class="summary" id="summary"></p>
+
+  <section aria-labelledby="h-act">
+    <h2 id="h-act">Activité</h2>
+    <p class="sub" id="peak"></p>
+    <svg class="spark" id="spark" viewBox="0 0 800 90" preserveAspectRatio="none" role="img" aria-label="Requêtes par heure"></svg>
+    <div class="axis"><span id="ax-start"></span><span id="ax-end"></span></div>
+  </section>
+
+  <section aria-labelledby="h-ips">
+    <h2 id="h-ips">IP les plus actives</h2>
+    <div id="ips"></div>
+  </section>
+
+  <section aria-labelledby="h-bans">
+    <h2 id="h-bans">Bans actifs <span class="dim">(tous domaines)</span></h2>
+    <ul class="list" id="bans"></ul>
+  </section>
+</main>
+
+<script>
+// Données issues des logs : uniquement textContent, jamais innerHTML.
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const form = $("filters");
+let zoneKey = null;
+
+function node(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+function msg(text, cls) { return node("p", text, "msg" + (cls ? " " + cls : "")); }
+
+function fillZones(zones) {
+  // Ne reconstruit la liste que si les zones changent, pour ne pas fermer le menu ouvert.
+  const key = zones.map(z => z[0]).join("|");
+  if (key === zoneKey) return;
+  zoneKey = key;
+  const sel = $("f-zone");
+  const cur = sel.value;
+  sel.replaceChildren(new Option("Toutes", ""), ...zones.map(([z, n]) => new Option(z + " (" + n + ")", z)));
+  sel.value = zones.some(([z]) => z === cur) ? cur : "";
+}
+
+function drawSpark(pairs) {
+  const svg = $("spark");
+  svg.replaceChildren();
+  if (!pairs.length) {
+    $("ax-start").textContent = ""; $("ax-end").textContent = ""; $("peak").textContent = "";
+    return;
+  }
+  const max = Math.max(...pairs.map(p => p[1])) || 1;
+  const W = 800, H = 90, pad = 6;
+  const step = pairs.length > 1 ? W / (pairs.length - 1) : W;
+  const pts = pairs.map(([, v], i) => [i * step, H - pad - (v / max) * (H - 2 * pad)]);
+
+  const base = document.createElementNS(NS, "line");
+  base.setAttribute("x1", 0); base.setAttribute("x2", W);
+  base.setAttribute("y1", H - 0.5); base.setAttribute("y2", H - 0.5);
+  svg.appendChild(base);
+
+  const line = document.createElementNS(NS, "polyline");
+  line.setAttribute("points", pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" "));
+  svg.appendChild(line);
+
+  const peakIdx = pairs.reduce((b, p, i, a) => (p[1] > a[b][1] ? i : b), 0);
+  const dot = document.createElementNS(NS, "circle");
+  dot.setAttribute("cx", pts[peakIdx][0].toFixed(1));
+  dot.setAttribute("cy", pts[peakIdx][1].toFixed(1));
+  dot.setAttribute("r", 4);
+  svg.appendChild(dot);
+
+  $("ax-start").textContent = pairs[0][0];
+  $("ax-end").textContent = pairs[pairs.length - 1][0];
+  $("peak").textContent = "Pic : " + pairs[peakIdx][1] + " requêtes à " + pairs[peakIdx][0].split(":").pop() + " h";
+}
+
+function renderBans(cs) {
+  const box = $("bans");
+  box.replaceChildren();
+  if (cs.error) { box.appendChild(msg("CrowdSec injoignable : " + cs.error, "err")); return; }
+  if (!cs.decisions.length) { box.appendChild(msg("Aucun ban actif.")); return; }
+  cs.decisions.forEach(x => {
+    const li = node("li");
+    li.appendChild(node("span", x.value, "ip"));
+    li.appendChild(node("span", x.scenario || "—", "why"));
+    li.appendChild(node("span", x.duration || "", "dur"));
+    box.appendChild(li);
+  });
+}
+
+function renderIps(L, bannedSet) {
+  const box = $("ips");
+  box.replaceChildren();
+  if (!L.top_ips.length) { box.appendChild(msg("Aucune requête pour ces filtres.")); return; }
+
+  const errs = new Map(L.errors_by_ip);
+  const susp = new Map(L.suspicious_by_ip);
+
+  const t = node("table");
+  const head = node("tr");
+  ["IP", "Requêtes", "Erreurs", "Scans", "CrowdSec"].forEach((h, i) => {
+    head.appendChild(node("th", h, i > 0 && i < 4 ? "n" : (i === 4 ? "hide" : "")));
+  });
+  t.appendChild(head);
+
+  L.top_ips.forEach(([ip, n]) => {
+    const tr = node("tr");
+    tr.appendChild(node("td", ip, "ip"));
+    tr.appendChild(node("td", n, "n"));
+    tr.appendChild(node("td", errs.get(ip) || 0, "n"));
+    tr.appendChild(node("td", susp.get(ip) || 0, "n"));
+    tr.appendChild(bannedSet.has(ip) ? node("td", "banni", "ban hide") : node("td", "—", "dim hide"));
+    t.appendChild(tr);
+  });
+  box.appendChild(t);
+}
+
+function query() {
+  const p = new URLSearchParams();
+  for (const [k, v] of new FormData(form)) if (v) p.set(k, v);
+  const s = p.toString();
+  return s ? "?" + s : "";
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/summary" + query(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    const L = d.logs, cs = d.crowdsec;
+    const errTotal = (L.status_classes["4xx"] || 0) + (L.status_classes["5xx"] || 0);
+    const bannedSet = new Set(cs.decisions.map(x => x.value));
+    const bans = cs.error ? "?" : cs.decisions.length;
+
+    fillZones(d.zones);
+
+    const s = $("summary");
+    s.replaceChildren(
+      node("b", L.lines_parsed), " requêtes sur ", node("b", L.lines_total), ", ",
+      node("b", errTotal), " erreurs, ",
+      node("b", L.suspicious_by_ip.length), " IP qui sondent des chemins, ",
+      node("b", bans, cs.error ? "" : "ban"), " bans actifs."
+    );
+
+    drawSpark(L.per_hour);
+    renderIps(L, bannedSet);
+    renderBans(cs);
+
+    const st = $("stamp");
+    st.classList.toggle("err", !!cs.error);
+    st.textContent = d.generated_at + (cs.error ? " · CrowdSec KO" : "");
+  } catch (e) {
+    const st = $("stamp");
+    st.classList.add("err");
+    st.textContent = "erreur : " + e.message;
+  }
+}
+
+form.addEventListener("change", refresh);
+form.addEventListener("submit", e => { e.preventDefault(); refresh(); });
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

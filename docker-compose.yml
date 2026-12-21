@@ -1,0 +1,36 @@
+services:
+  sec-dashboard:
+    build: .
+    image: nginx-sec-dashboard:latest
+    restart: unless-stopped
+    # Réseau de l'hôte : CrowdSec publie son API sur 127.0.0.1:8080 et le
+    # dashboard la joint directement. Le serveur n'écoute que sur 127.0.0.1.
+    network_mode: host
+    environment:
+      HOST: 127.0.0.1
+      PORT: ${DASH_PORT:-8088}
+      LOG_GLOB: /logs/*.log
+      CROWDSEC_LAPI_URL: http://127.0.0.1:8080
+      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?Définir CROWDSEC_BOUNCER_KEY dans .env}
+      DASH_USER: ${DASH_USER:-admin}
+      DASH_PASSWORD: ${DASH_PASSWORD:?Définir DASH_PASSWORD dans .env}
+      MAX_LINES: ${MAX_LINES:-20000}
+    volumes:
+      # Même sous-dossier que CrowdSec, en lecture seule
+      - type: volume
+        source: npm_data
+        target: /logs
+        read_only: true
+        volume:
+          subpath: nginx/logs
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  npm_data:
+    external: true
