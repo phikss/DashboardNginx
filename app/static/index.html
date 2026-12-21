@@ -20,7 +20,13 @@
   main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
 
   .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .nav { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
   .head h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .nav a:hover { color: var(--text); }
+  .nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
+  a.ipl { color: var(--text); font-family: var(--mono); font-size: 13px; text-decoration: none; border-bottom: 1px solid var(--line); }
+  a.ipl:hover { border-bottom-color: var(--text); }
   .stamp { color: var(--muted); font: 12px var(--mono); }
   .stamp.err { color: var(--ban); }
 
@@ -77,7 +83,11 @@
 <body>
 <main>
   <header class="head">
-    <h1>Reverse proxy</h1>
+    <nav class="nav" aria-label="Pages">
+      <h1>Reverse proxy</h1>
+      <a href="index.html" aria-current="page">Récap</a>
+      <a href="detail.html">Détail IP</a>
+    </nav>
     <span class="stamp" id="stamp">chargement…</span>
   </header>
 
@@ -143,6 +153,12 @@ function node(tag, text, cls) {
 
 function msg(text, cls) { return node("p", text, "msg" + (cls ? " " + cls : "")); }
 
+function ipLink(ip) {
+  const a = node("a", ip, "ipl");
+  a.href = "detail.html?ip=" + encodeURIComponent(ip);
+  return a;
+}
+
 function fillZones(zones) {
   // Ne reconstruit la liste que si les zones changent, pour ne pas fermer le menu ouvert.
   const key = zones.map(z => z[0]).join("|");
@@ -194,7 +210,7 @@ function renderBans(cs) {
   if (!cs.decisions.length) { box.appendChild(msg("Aucun ban actif.")); return; }
   cs.decisions.forEach(x => {
     const li = node("li");
-    li.appendChild(node("span", x.value, "ip"));
+    li.appendChild(ipLink(x.value));
     li.appendChild(node("span", x.scenario || "—", "why"));
     li.appendChild(node("span", x.duration || "", "dur"));
     box.appendChild(li);
@@ -218,7 +234,7 @@ function renderIps(L, bannedSet) {
 
   L.top_ips.forEach(([ip, n]) => {
     const tr = node("tr");
-    tr.appendChild(node("td", ip, "ip"));
+    tr.appendChild(ipLink(ip));
     tr.appendChild(node("td", n, "n"));
     tr.appendChild(node("td", errs.get(ip) || 0, "n"));
     tr.appendChild(node("td", susp.get(ip) || 0, "n"));

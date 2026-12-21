@@ -162,6 +162,46 @@ def build_summary(limit, filters):
     }
 
 
+def build_detail(ip, limit):
+    """Détail d'une IP : requêtes, zones, chemins, requêtes récentes et statut CrowdSec."""
+    all_entries = read_access(limit)
+    mine = [e for e in all_entries if e["ip"] == ip]
+
+    statuses = Counter(e["status"] for e in mine)
+    zones = Counter(e["zone"] for e in mine)
+    paths = Counter(e["path"].split("?")[0] for e in mine)
+    suspicious = sum(1 for e in mine if SUSPICIOUS_RE.search(e["path"]))
+    hours = Counter(hour_key(e["time"]) for e in mine)
+
+    def sort_key(k):
+        try:
+            return datetime.strptime(k, "%d/%b/%Y:%H")
+        except ValueError:
+            return datetime.min
+
+    recent = [
+        {"time": e["time"], "zone": e["zone"], "method": e["method"],
+         "path": e["path"], "status": e["status"]}
+        for e in mine[-50:]
+    ][::-1]
+
+    cs = crowdsec_decisions()
+    bans = [d for d in cs["decisions"] if d.get("value") == ip]
+
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "ip": ip,
+        "total": len(mine),
+        "statuses": dict(statuses),
+        "zones": zones.most_common(),
+        "paths": paths.most_common(15),
+        "suspicious": suspicious,
+        "per_hour": sorted(hours.items(), key=lambda kv: sort_key(kv[0]))[-48:],
+        "recent": recent,
+        "crowdsec": {"error": cs["error"], "bans": bans},
+    }
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # pas de log par requête
@@ -224,6 +264,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 limit = MAX_LINES
             limit = max(100, min(limit, 200000))
             body = json.dumps(build_summary(limit, self._filters_from(q)), default=str).encode()
+            return self._send(200, body, "application/json")
+
+        if url.path == "/api/detail":
+            ip = q.get("ip", [""])[0][:64].strip()
+            if not ip:
+                return self._send(400, b'{"error":"ip manquante"}', "application/json")
+            try:
+                limit = int(q.get("limit", [str(MAX_LINES)])[0])
+            except ValueError:
+                limit = MAX_LINES
+            limit = max(100, min(limit, 200000))
+            body = json.dumps(build_detail(ip, limit), default=str).encode()
             return self._send(200, body, "application/json")
 
         if url.path == "/api/health":

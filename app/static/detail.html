@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Détail IP · Reverse proxy</title>
+<style>
+  :root {
+    --bg: #fafaf7;
+    --text: #1c1c1a;
+    --muted: #8a8a84;
+    --line: #e6e5df;
+    --ban: #b4412f;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
+
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .nav { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+  .nav h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+  .nav a:hover { color: var(--text); }
+  .nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
+  .stamp { color: var(--muted); font: 12px var(--mono); }
+  .stamp.err { color: var(--ban); }
+
+  .lookup { display: flex; gap: 8px; margin: 24px 0 0; padding-bottom: 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .lookup input { font: 14px var(--mono); color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-width: 220px; }
+  .lookup button { font: 13px var(--sans); padding: 7px 12px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; }
+  .lookup button:hover { border-color: var(--text); }
+
+  .summary { margin: 28px 0 8px; font-size: 22px; line-height: 1.4; }
+  .summary .mono { font-family: var(--mono); font-size: 19px; }
+  .summary b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .verdict { margin: 0 0 8px; font-size: 14px; }
+  .verdict.ban { color: var(--ban); }
+  .verdict.dim { color: var(--muted); }
+
+  section { margin-top: 44px; }
+  h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: -8px 0 14px; }
+
+  .spark { width: 100%; height: 90px; display: block; }
+  .spark line { stroke: var(--line); }
+  .spark polyline { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
+  .spark circle { fill: var(--ban); }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font: 12px var(--mono); margin-top: 6px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 8px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.mono { font: 13px var(--mono); word-break: break-all; }
+  td.t { font: 12.5px var(--mono); color: var(--muted); white-space: nowrap; }
+  .ban { color: var(--ban); }
+  .dim { color: var(--muted); }
+  .msg { color: var(--muted); font-style: italic; padding: 10px 0; }
+  .msg.err { color: var(--ban); font-style: normal; }
+
+  @media (max-width: 600px) {
+    .summary { font-size: 18px; }
+    th.hide, td.hide { display: none; }
+    .lookup input { min-width: 0; width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="head">
+    <nav class="nav" aria-label="Pages">
+      <h1>Reverse proxy</h1>
+      <a href="index.html">Récap</a>
+      <a href="detail.html" aria-current="page">Détail IP</a>
+    </nav>
+    <span class="stamp" id="stamp">chargement…</span>
+  </header>
+
+  <form class="lookup" id="lookup">
+    <input name="ip" class="mono" id="ip-input" placeholder="203.0.113.5" autocomplete="off" spellcheck="false" aria-label="Adresse IP">
+    <button type="submit">Voir</button>
+  </form>
+
+  <div id="body"></div>
+</main>
+
+<script>
+// Données issues des logs : uniquement textContent, jamais innerHTML.
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+
+function node(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+function msg(text, cls) { return node("p", text, "msg" + (cls ? " " + cls : "")); }
+
+function table(headers, rows, numCols = [], monoCols = []) {
+  const t = node("table");
+  const head = node("tr");
+  headers.forEach((h, i) => head.appendChild(node("th", h, numCols.includes(i) ? "n" : "")));
+  t.appendChild(head);
+  rows.forEach(r => {
+    const tr = node("tr");
+    r.forEach((c, i) => {
+      const cls = [numCols.includes(i) ? "n" : "", monoCols.includes(i) ? "mono" : ""].join(" ").trim();
+      const td = c instanceof Node ? node("td", "", cls) : node("td", c, cls);
+      if (c instanceof Node) td.appendChild(c);
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  return t;
+}
+
+function drawSpark(pairs) {
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "spark");
+  svg.setAttribute("viewBox", "0 0 800 90");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Requêtes par heure");
+  const max = Math.max(...pairs.map(p => p[1])) || 1;
+  const W = 800, H = 90, pad = 6;
+  const step = pairs.length > 1 ? W / (pairs.length - 1) : W;
+  const pts = pairs.map(([, v], i) => [i * step, H - pad - (v / max) * (H - 2 * pad)]);
+
+  const base = document.createElementNS(NS, "line");
+  base.setAttribute("x1", 0); base.setAttribute("x2", W);
+  base.setAttribute("y1", H - 0.5); base.setAttribute("y2", H - 0.5);
+  svg.appendChild(base);
+
+  const line = document.createElementNS(NS, "polyline");
+  line.setAttribute("points", pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" "));
+  svg.appendChild(line);
+
+  const peakIdx = pairs.reduce((b, p, i, a) => (p[1] > a[b][1] ? i : b), 0);
+  const dot = document.createElementNS(NS, "circle");
+  dot.setAttribute("cx", pts[peakIdx][0].toFixed(1));
+  dot.setAttribute("cy", pts[peakIdx][1].toFixed(1));
+  dot.setAttribute("r", 4);
+  svg.appendChild(dot);
+  return { svg, peak: pairs[peakIdx] };
+}
+
+function renderIp(d) {
+  const body = $("body");
+  body.replaceChildren();
+
+  // Résumé
+  let e4 = 0, e5 = 0;
+  Object.entries(d.statuses).forEach(([code, n]) => {
+    if (code[0] === "4") e4 += n;
+    else if (code[0] === "5") e5 += n;
+  });
+
+  const s = node("p", "", "summary");
+  s.appendChild(node("span", d.ip, "mono"));
+  s.appendChild(document.createTextNode(" : "));
+  s.appendChild(node("b", d.total));
+  s.appendChild(document.createTextNode(" requêtes, "));
+  s.appendChild(node("b", e4 + e5));
+  s.appendChild(document.createTextNode(" erreurs, "));
+  s.appendChild(node("b", d.suspicious));
+  s.appendChild(document.createTextNode(" chemins de scan."));
+  body.appendChild(s);
+
+  // Statut CrowdSec
+  if (d.crowdsec.error) {
+    body.appendChild(node("p", "CrowdSec injoignable : " + d.crowdsec.error, "verdict ban"));
+  } else if (d.crowdsec.bans.length) {
+    const b = d.crowdsec.bans[0];
+    body.appendChild(node("p", "Banni · " + (b.scenario || "scénario inconnu") + " · " + (b.duration || "durée inconnue"), "verdict ban"));
+  } else {
+    body.appendChild(node("p", "Aucun ban actif.", "verdict dim"));
+  }
+
+  if (!d.total) {
+    body.appendChild(msg("Aucune requête pour cette IP dans les logs analysés."));
+    return;
+  }
+
+  // Activité
+  const act = node("section");
+  act.appendChild(node("h2", "Activité"));
+  const { svg, peak } = drawSpark(d.per_hour);
+  act.appendChild(node("p", "Pic : " + peak[1] + " requêtes à " + peak[0].split(":").pop() + " h", "sub"));
+  act.appendChild(svg);
+  const axis = node("div", "", "axis");
+  axis.appendChild(node("span", d.per_hour[0][0]));
+  axis.appendChild(node("span", d.per_hour[d.per_hour.length - 1][0]));
+  act.appendChild(axis);
+  body.appendChild(act);
+
+  // Zones
+  const zs = node("section");
+  zs.appendChild(node("h2", "Zones touchées"));
+  zs.appendChild(table(["Zone", "Requêtes"], d.zones, [1], [0]));
+  body.appendChild(zs);
+
+  // Chemins
+  const ps = node("section");
+  ps.appendChild(node("h2", "Chemins demandés"));
+  ps.appendChild(table(["Chemin", "Requêtes"], d.paths, [1], [0]));
+  body.appendChild(ps);
+
+  // Requêtes récentes
+  const rs = node("section");
+  rs.appendChild(node("h2", "Requêtes récentes"));
+  rs.appendChild(node("p", "Les " + d.recent.length + " dernières, les plus récentes en premier.", "sub"));
+  const rows = d.recent.map(r => {
+    const st = node("span", r.status, r.status[0] === "4" || r.status[0] === "5" ? "ban" : "");
+    return [r.time, r.zone, r.method, r.path, st];
+  });
+  rs.appendChild(table(["Heure", "Zone", "Méthode", "Chemin", "Statut"], rows, [], [0, 3]));
+  body.appendChild(rs);
+}
+
+async function load(ip) {
+  const body = $("body");
+  if (!ip) {
+    body.replaceChildren(msg("Saisis une IP, ou clique sur une IP depuis le récap."));
+    $("stamp").textContent = "";
+    return;
+  }
+  body.replaceChildren(msg("Chargement…"));
+  try {
+    const r = await fetch("api/detail?ip=" + encodeURIComponent(ip), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    renderIp(d);
+    const st = $("stamp");
+    st.classList.toggle("err", !!d.crowdsec.error);
+    st.textContent = d.generated_at + (d.crowdsec.error ? " · CrowdSec KO" : "");
+  } catch (e) {
+    body.replaceChildren(msg("Erreur : " + e.message, "err"));
+    $("stamp").classList.add("err");
+  }
+}
+
+// Lecture de l'IP depuis l'URL, et mise à jour de l'URL à la recherche
+const params = new URLSearchParams(location.search);
+const initial = (params.get("ip") || "").trim();
+$("ip-input").value = initial;
+$("lookup").addEventListener("submit", e => {
+  e.preventDefault();
+  const ip = $("ip-input").value.trim();
+  const url = new URL(location.href);
+  if (ip) url.searchParams.set("ip", ip); else url.searchParams.delete("ip");
+  history.replaceState(null, "", url);
+  load(ip);
+});
+load(initial);
+</script>
+</body>
+</html>
