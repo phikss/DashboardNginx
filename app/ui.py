@@ -5,7 +5,10 @@ Thème « Ocean Depths » (theme-factory), en mode nuit (défaut) ou jour.
 Le mode est porté par le paramètre d'URL ?theme=jour, comme les filtres.
 """
 import html
+import math
 from urllib.parse import quote, urlencode
+
+from worldmap import WORLD_PATH
 
 BANS_SHOWN = 300
 
@@ -130,6 +133,14 @@ a.ipl:hover { text-decoration: underline; text-underline-offset: 3px; }
 .list .why { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .dur { color: var(--dim); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 
+.barh { display: block; width: 120px; height: 6px; background: var(--line); border-radius: 3px; }
+.barh i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.map { margin: 0; }
+.map svg { display: block; width: 100%; height: auto; }
+.map .land { fill: var(--field); stroke: var(--line); stroke-width: .3; stroke-linejoin: round; }
+.map .grat { stroke: var(--line); stroke-width: .12; fill: none; }
+.map circle { fill: var(--accent); fill-opacity: .8; stroke: var(--bg); stroke-width: .25; }
+.map circle:hover { fill-opacity: 1; stroke: var(--text); }
 .count { color: var(--dim); font-size: 12px; margin: 12px 0 0; }
 .msg { color: var(--dim); font-size: 14px; margin: 16px 0; }
 .msg.err { color: var(--muted); }
@@ -181,6 +192,7 @@ def _ip_link(ip, theme=""):
 def _page(title, active, body, stamp, theme="", toggle="/", err=False):
     recap = ' class="on"' if active == "recap" else ""
     ipcls = ' class="on"' if active == "ip" else ""
+    geocls = ' class="on"' if active == "geo" else ""
     stamp_cls = "stamp err" if err else "stamp"
     cls = ' class="jour"' if _is_day(theme) else ""
     nav_params = {"theme": "jour" if _is_day(theme) else ""}
@@ -189,9 +201,10 @@ def _page(title, active, body, stamp, theme="", toggle="/", err=False):
         f'<!DOCTYPE html><html lang="fr"{cls}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{esc(title)}</title><style>{CSS}</style></head><body><main>"
-        '<header class="head"><nav class="nav"><h1>Reverse proxy</h1>'
+        '<header class="head"><nav class="nav"><h1>Dashboard Revers Proxy</h1>'
         f'<a href="{esc(_url("/", nav_params))}"{recap}>Récap</a>'
-        f'<a href="{esc(_url("/ip", nav_params))}"{ipcls}>Détail IP</a></nav>'
+        f'<a href="{esc(_url("/ip", nav_params))}"{ipcls}>Détail IP</a>'
+        f'<a href="{esc(_url("/geo", nav_params))}"{geocls}>Géo</a></nav>'
         f'<div class="side"><span class="{stamp_cls}">{esc(stamp)}</span>'
         f'<a class="theme" href="{esc(toggle)}">{label}</a></div></header>'
         f"{body}</main></body></html>"
@@ -427,3 +440,142 @@ def render_detail(d, ip, theme=""):
     )
     stamp = d["generated_at"] + (" · CrowdSec KO" if cs["error"] else "")
     return _page("Détail IP", "ip", body, stamp, theme=theme, toggle=toggle, err=bool(cs["error"]))
+
+
+def render_geo(d, p):
+    theme = p.get("theme", "")
+    toggle = _url("/geo", {**p, "theme": "" if _is_day(theme) else "jour"})
+    stamp = d["generated_at"] + (" · CrowdSec KO" if d["crowdsec_error"] else "")
+    err = bool(d["crowdsec_error"])
+
+    zone_opts = '<option value="">Toutes</option>' + "".join(
+        f'<option value="{esc(z)}"{" selected" if z == p["zone"] else ""}>{esc(z)} ({n})</option>'
+        for z, n in d["zones"]
+    )
+    cls_labels = [("", "Tous"), ("2xx", "2xx"), ("3xx", "3xx"), ("4xx", "4xx"), ("5xx", "5xx")]
+    cls_opts = "".join(
+        f'<option value="{v}"{" selected" if v == p["cls"] else ""}>{t}</option>' for v, t in cls_labels
+    )
+    top = (
+        '<form class="top" method="get" action="/geo">'
+        f'{_hidden(p, exclude=("zone", "cls"))}'
+        f'<label>Zone<select name="zone">{zone_opts}</select></label>'
+        f'<label>Statut<select name="cls">{cls_opts}</select></label>'
+        '<button type="submit">Appliquer</button></form>'
+    )
+
+    if not d["db_ok"]:
+        body = top + (
+            '<p class="msg err">Base GeoIP absente. Place GeoLite2-City.mmdb dans le dossier '
+            "geoip/ de l'hôte (voir le README).</p>"
+        )
+        return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
+
+    if not d["top_ips"]:
+        body = top + '<p class="msg">Aucune requête pour ces filtres.</p>'
+        return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
+
+    n_countries = len(d["countries"])
+    summary = (
+        f'<p class="summary"><b>{n_countries}</b> pays pour <b>{d["ip_count"]}</b> IP, '
+        f'<b>{d["unlocated"]}</b> sans localisation.</p>'
+    )
+
+    periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("0", "Tout")]
+    current = p["hours"] or "0"
+    seg = "".join(
+        f'<a{" class=\"on\"" if current == h else ""} href="{esc(_url("/geo", {**p, "hours": h}))}">{t}</a>'
+        for h, t in periods
+    )
+    period_bar = f'<div class="seg" style="margin-top:40px">{seg}</div>'
+
+    country_rows = "".join(
+        "<tr>"
+        f'<td>{esc(r["name"])} <span class="dim mono">{esc(r["cc"])}</span></td>'
+        f'<td class="n">{r["requests"]}</td>'
+        f'<td class="hide"><span class="barh"><i style="width:{min(100, r["share"])}%"></i></span></td>'
+        f'<td class="n">{r["ips"]}</td>'
+        f'<td class="n">{r["scans"]}</td>'
+        f'<td class="n hide">{r["bans"]}</td>'
+        "</tr>"
+        for r in d["countries"]
+    )
+    countries = (
+        '<section><div class="sec-head"><h2>Pays</h2></div>'
+        '<div class="scroll"><table><thead><tr><th>Pays</th><th class="n">Requêtes</th>'
+        '<th class="hide">Part</th><th class="n">IP</th><th class="n">Scans</th>'
+        '<th class="n hide">Bans</th></tr></thead>'
+        f"<tbody>{country_rows}</tbody></table></div></section>"
+    )
+
+    city_rows = "".join(
+        "<tr>"
+        f'<td>{esc(c["city"])} <span class="dim">{esc(c["country"])}</span></td>'
+        f'<td class="n">{c["requests"]}</td>'
+        "</tr>"
+        for c in d["cities"]
+    ) or '<tr><td class="dim">Aucune ville connue</td><td></td></tr>'
+    cities = (
+        '<div><div class="sec-head"><h2>Villes</h2></div>'
+        '<div class="scroll"><table><thead><tr><th>Ville</th><th class="n">Requêtes</th></tr></thead>'
+        f"<tbody>{city_rows}</tbody></table></div></div>"
+    )
+
+    ip_rows = "".join(
+        "<tr>"
+        f"<td>{_ip_link(r['ip'], theme)}</td>"
+        f'<td class="mono">{esc(r["cc"])}</td>'
+        f'<td class="n">{r["requests"]}</td>'
+        f'<td class="n">{r["scans"]}</td>'
+        '<td class="hide">'
+        + ('<span class="status">banni</span>' if r["banned"] else '<span class="status none">non</span>')
+        + "</td></tr>"
+        for r in d["top_ips"]
+    )
+    ips = (
+        '<div><div class="sec-head"><h2>IP les plus actives</h2></div>'
+        '<div class="scroll"><table><thead><tr><th>IP</th><th>Pays</th><th class="n">Requêtes</th>'
+        '<th class="n">Scans</th><th class="hide">CrowdSec</th></tr></thead>'
+        f"<tbody>{ip_rows}</tbody></table></div></div>"
+    )
+
+    attribution = (
+        '<p class="count">This product includes GeoLite2 data created by MaxMind, '
+        'available from https://www.maxmind.com</p>'
+    )
+    body = (
+        top + summary + period_bar + render_map(d["points"]) + countries
+        + f'<section class="pair">{cities}{ips}</section>'
+        + attribution
+    )
+    return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
+
+
+def render_map(points):
+    """Carte du monde en SVG inline : un cercle par ville, rayon selon les requêtes."""
+    grat = []
+    for x in range(0, 361, 30):
+        grat.append(f"M{x} 0V180")
+    for y in range(0, 181, 30):
+        grat.append(f"M0 {y}H360")
+    if not points:
+        plot = ""
+    else:
+        mx = max(p["requests"] for p in points) or 1
+        dots = []
+        for p in sorted(points, key=lambda p: p["requests"]):  # petits points en dernier, visibles
+            x = p["lon"] + 180
+            y = 90 - p["lat"]
+            r = 0.9 + 3.6 * math.sqrt(p["requests"] / mx)
+            tip = f'{p["label"]} · {p["requests"]} requête{"s" if p["requests"] > 1 else ""}'
+            dots.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}"><title>{esc(tip)}</title></circle>')
+        plot = "".join(dots)
+    return (
+        '<section><div class="sec-head"><h2>Carte</h2>'
+        '<span class="dim">villes géolocalisées</span></div>'
+        '<figure class="map" style="margin:0">'
+        '<svg viewBox="0 0 360 180" role="img" aria-label="Carte des requêtes par ville">'
+        f'<path class="land" d="{WORLD_PATH}"/>'
+        f'<path class="grat" d="{"".join(grat)}"/>'
+        f"{plot}</svg></figure></section>"
+    )

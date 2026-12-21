@@ -45,3 +45,13 @@ Si le compteur `lines_parsed` reste à 0 sur `/api/summary`, adapte `LINE_RE` da
 3. **Historique** : stocker les résumés dans SQLite pour garder les tendances après redémarrage (GoAccess perd son historique à chaque redémarrage).
 4. **Géolocalisation** : ajouter GeoLite2 (MaxMind) pour voir le pays des IP.
 5. **Métriques** : exposer les compteurs à Prometheus pour Grafana, si tu veux un tableau plus poussé.
+
+## Page Géo (MaxMind GeoLite2)
+
+La page `/geo` affiche les pays, les villes et les IP les plus actives. Elle lit une base locale, jamais de requête vers un service externe.
+
+1. Crée un compte gratuit sur maxmind.com et télécharge `GeoLite2-City` au format MMDB (une clé de licence est requise).
+2. Place le fichier `GeoLite2-City.mmdb` dans le dossier `geoip/` à côté du `docker-compose.yml` (ou change `GEOIP_DIR` dans `.env`).
+3. Redéploie. Sans la base, la page Géo affiche un message et le reste du dashboard fonctionne.
+
+Le dossier `geoip/` et les `.mmdb` ne doivent pas être commités (voir `.gitignore`).

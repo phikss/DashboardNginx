@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 # python -I ne met pas le dossier du script dans sys.path : on l'ajoute explicitement
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geoip  # noqa: E402
 import ui  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8088"))
@@ -32,6 +33,8 @@ CS_KEY = os.environ.get("CROWDSEC_BOUNCER_KEY", "")
 DASH_USER = os.environ.get("DASH_USER", "admin")
 DASH_PASSWORD = os.environ.get("DASH_PASSWORD", "")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+GEOIP_DB = os.environ.get("GEOIP_DB", "/geoip/GeoLite2-City.mmdb")  # base MaxMind, optionnelle
+_geo_reader = None
 
 # Format NPMplus (access.log) :
 #   [date] domaine ip temps_reponse "METHODE /chemin HTTP/x" statut octets ...
@@ -217,6 +220,76 @@ def build_detail(ip, limit):
     }
 
 
+def geo_reader():
+    """Ouvre la base GeoIP à la demande. Absente : la page Géo l'indique, le reste marche."""
+    global _geo_reader
+    if _geo_reader is None:
+        _geo_reader = geoip.open_db(GEOIP_DB)
+    return _geo_reader
+
+
+def build_geo(limit, filters):
+    """Agrégation par pays, ville et IP, avec scans et bans CrowdSec."""
+    all_entries = read_access(limit)
+    entries = apply_filters(all_entries, filters)
+    reader = geo_reader()
+
+    ips = Counter(e["ip"] for e in entries)
+    errs = Counter(e["ip"] for e in entries if e["status"][0] in "45")
+    scans = Counter(e["ip"] for e in entries if SUSPICIOUS_RE.search(e["path"]))
+    cs = crowdsec_decisions()
+    banned = {d.get("value") for d in cs["decisions"]}
+
+    located = {ip: (geoip.locate(reader, ip) if reader else None) for ip in ips}
+    unlocated = sum(1 for ip in ips if not located[ip])
+
+    countries = {}  # cc -> agrégats
+    cities = Counter()
+    city_xy = {}  # (ville, cc, pays) -> (lat, lon)
+    for ip, n in ips.items():
+        loc = located[ip]
+        cc = loc["cc"] if loc else "??"
+        row = countries.setdefault(cc, {"cc": cc, "name": loc["country"] if loc else "Inconnu",
+                                        "requests": 0, "ips": 0, "scans": 0, "bans": 0})
+        row["requests"] += n
+        row["ips"] += 1
+        row["scans"] += scans.get(ip, 0)
+        row["bans"] += 1 if ip in banned else 0
+        if loc and loc["city"]:
+            key = (loc["city"], cc, loc["country"])
+            cities[key] += n
+            if loc.get("lat") is not None and loc.get("lon") is not None:
+                city_xy[key] = (loc["lat"], loc["lon"])
+    points = [
+        {"lat": city_xy[k][0], "lon": city_xy[k][1], "label": f"{k[0]}, {k[2]}", "requests": n}
+        for k, n in cities.most_common(200) if k in city_xy
+    ]
+
+    total = sum(ips.values()) or 1
+    country_rows = sorted(countries.values(), key=lambda r: r["requests"], reverse=True)
+    for r in country_rows:
+        r["share"] = round(r["requests"] * 100 / total, 1)
+
+    top_ips = [
+        {"ip": ip, "cc": (located[ip] or {}).get("cc", "??"), "requests": n,
+         "errors": errs.get(ip, 0), "scans": scans.get(ip, 0), "banned": ip in banned}
+        for ip, n in ips.most_common(100)
+    ]
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "db_ok": reader is not None,
+        "zones": Counter(e["zone"] for e in all_entries).most_common(),
+        "ip_count": len(ips),
+        "unlocated": unlocated,
+        "crowdsec_error": cs["error"],
+        "countries": country_rows,
+        "points": points,
+        "cities": [{"city": c, "cc": cc, "country": cn, "requests": n}
+                   for (c, cc, cn), n in cities.most_common(30)],
+        "top_ips": top_ips,
+    }
+
+
 # Cache court : évite de reparser les logs à chaque rafraîchissement ou requête parallèle.
 CACHE_TTL = int(os.environ.get("CACHE_TTL", "15"))
 _cache = {}
@@ -306,6 +379,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             d = cached(key, lambda: build_summary(MAX_LINES, filters))
             page = ui.render_index(d, params).encode()
             return self._send(200, page, "text/html; charset=utf-8", csp=True)
+
+        if url.path == "/geo":
+            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "hours", "theme")}
+            filters = self._filters_from(q)
+            key = ("ssr-geo", MAX_LINES, tuple(sorted(filters.items())))
+            d = cached(key, lambda: build_geo(MAX_LINES, filters))
+            return self._send(200, ui.render_geo(d, params).encode(), "text/html; charset=utf-8", csp=True)
 
         if url.path == "/ip":
             ip = q.get("ip", [""])[0][:64].strip()
