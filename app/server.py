@@ -10,6 +10,8 @@ import http.server
 import json
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -210,6 +212,26 @@ def build_detail(ip, limit):
     }
 
 
+# Cache court : évite de reparser les logs à chaque rafraîchissement ou requête parallèle.
+CACHE_TTL = int(os.environ.get("CACHE_TTL", "15"))
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def cached(key, compute):
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_TTL:
+            return hit[1]
+    value = compute()
+    with _cache_lock:
+        _cache[key] = (time.monotonic(), value)
+        if len(_cache) > 200:  # borne la mémoire
+            _cache.clear()
+    return value
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # pas de log par requête
@@ -227,13 +249,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return hmac.compare_digest(user, DASH_USER) and hmac.compare_digest(pwd, DASH_PASSWORD)
 
     def _send(self, code, body, ctype):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # le client a fermé la connexion (rafraîchissement, timeout du proxy)
 
     def _filters_from(self, q):
         f = {}
@@ -271,7 +296,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError:
                 limit = MAX_LINES
             limit = max(100, min(limit, 200000))
-            body = json.dumps(build_summary(limit, self._filters_from(q)), default=str).encode()
+            filters = self._filters_from(q)
+            key = ("summary", limit, tuple(sorted(filters.items())))
+            body = cached(key, lambda: json.dumps(build_summary(limit, filters), default=str).encode())
             return self._send(200, body, "application/json")
 
         if url.path == "/api/detail":
@@ -283,7 +310,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError:
                 limit = MAX_LINES
             limit = max(100, min(limit, 200000))
-            body = json.dumps(build_detail(ip, limit), default=str).encode()
+            key = ("detail", limit, ip)
+            body = cached(key, lambda: json.dumps(build_detail(ip, limit), default=str).encode())
             return self._send(200, body, "application/json")
 
         if url.path == "/api/health":
