@@ -11,63 +11,82 @@
     --muted: #8a8a84;
     --line: #e6e5df;
     --ban: #b4412f;
+    --bar: #c9c8c1;
     --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; }
   :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
-  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 80px; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 24px 80px; }
 
   .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
   .nav { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
-  .head h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .nav h1 { margin: 0; font-size: 18px; font-weight: 600; }
   .nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
   .nav a:hover { color: var(--text); }
   .nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
-  a.ipl { color: var(--text); font-family: var(--mono); font-size: 13px; text-decoration: none; border-bottom: 1px solid var(--line); }
-  a.ipl:hover { border-bottom-color: var(--text); }
   .stamp { color: var(--muted); font: 12px var(--mono); }
   .stamp.err { color: var(--ban); }
 
   .filters { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 24px 0 0; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
   .filters label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
-  .filters select, .filters input {
+  .field, .filters select, .filters input {
     font: 14px var(--sans); color: var(--text); background: #fff;
     border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-width: 140px;
   }
-  .filters input.mono { font-family: var(--mono); }
-  .filters button { align-self: flex-end; font: 13px var(--sans); padding: 7px 12px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; }
-  .filters button:hover { border-color: var(--text); }
+  .mono { font-family: var(--mono) !important; }
 
-  .summary { margin: 28px 0 40px; font-size: 22px; line-height: 1.4; }
+  .summary { margin: 28px 0 8px; font-size: 22px; line-height: 1.4; }
   .summary b { font-weight: 600; font-variant-numeric: tabular-nums; }
   .summary .ban { color: var(--ban); }
 
-  section { margin-top: 44px; }
-  h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; }
-  .sub { color: var(--muted); font-size: 13px; margin: -8px 0 14px; }
+  section { margin-top: 40px; }
+  .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  .dim { color: var(--muted); font-weight: 400; }
 
-  .spark { width: 100%; height: 90px; display: block; }
-  .spark line { stroke: var(--line); }
-  .spark polyline { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; }
-  .spark circle { fill: var(--ban); }
-  .axis { display: flex; justify-content: space-between; color: var(--muted); font: 12px var(--mono); margin-top: 6px; }
+  /* Segments de période */
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .seg button { font: 13px var(--sans); color: var(--muted); background: #fff; border: 0; padding: 5px 10px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { color: var(--text); background: var(--bg); font-weight: 600; }
 
+  /* Graphe */
+  .chart { display: grid; align-items: end; gap: 2px; height: 150px; border-bottom: 1px solid var(--line); }
+  .chart .col { background: var(--bar); min-height: 2px; cursor: default; }
+  .chart .col:hover, .chart .col:focus { background: var(--text); outline: none; }
+  .chart .col.hot { background: var(--ban); }
+  .ticks { display: grid; gap: 2px; margin-top: 6px; height: 16px; }
+  .tick { font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: visible; }
+  .tip {
+    position: fixed; pointer-events: none; z-index: 10;
+    background: var(--text); color: #fff; font: 12px var(--mono);
+    padding: 4px 8px; border-radius: 4px; white-space: nowrap;
+    transform: translate(-50%, -140%);
+  }
+  .tip[hidden] { display: none; }
+
+  /* Cadres défilants */
+  .scroll { max-height: 360px; overflow-y: auto; border-top: 1px solid var(--line); }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { padding: 9px 0; text-align: left; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  th, td { padding: 8px 0; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; position: sticky; top: 0; background: var(--bg); }
   td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   td.ip { font: 13px var(--mono); }
   .ban { color: var(--ban); }
-  .dim { color: var(--muted); }
+  .dim-cell { color: var(--muted); }
 
   .list { list-style: none; margin: 0; padding: 0; }
-  .list li { display: grid; grid-template-columns: 1fr auto auto; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
-  .list .ip { font: 13px var(--mono); }
-  .list .why { color: var(--muted); font-size: 13px; }
+  .list li { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; font-size: 14px; }
+  .list .why { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list .dur { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
 
+  a.ipl { color: var(--text); font: 13px var(--mono); text-decoration: none; border-bottom: 1px solid var(--line); }
+  a.ipl:hover { border-bottom-color: var(--text); }
+
+  .count { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   .msg { color: var(--muted); font-style: italic; padding: 10px 0; }
   .msg.err { color: var(--ban); font-style: normal; }
 
@@ -76,6 +95,8 @@
     th.hide, td.hide { display: none; }
     .filters select, .filters input { min-width: 0; width: 100%; }
     .filters label { flex: 1 1 140px; }
+    .list li { grid-template-columns: 1fr auto; }
+    .list .why { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -91,7 +112,7 @@
     <span class="stamp" id="stamp">chargement…</span>
   </header>
 
-  <form class="filters" id="filters" aria-label="Filtres">
+  <form class="filters" id="filters" aria-label="Filtres généraux">
     <label>Zone
       <select name="zone" id="f-zone"><option value="">Toutes</option></select>
     </label>
@@ -104,45 +125,57 @@
         <option value="5xx">5xx</option>
       </select>
     </label>
-    <label>IP
+    <label>IP exacte
       <input name="ip" class="mono" placeholder="203.0.113.5" autocomplete="off" spellcheck="false">
-    </label>
-    <label>Période
-      <select name="hours">
-        <option value="0">Tout</option>
-        <option value="1">1 h</option>
-        <option value="6">6 h</option>
-        <option value="24">24 h</option>
-      </select>
     </label>
   </form>
 
   <p class="summary" id="summary"></p>
 
-  <section aria-labelledby="h-act">
-    <h2 id="h-act">Activité</h2>
+  <section aria-labelledby="h-chart">
+    <div class="sec-head">
+      <h2 id="h-chart">Requêtes par heure</h2>
+      <div class="seg" role="group" aria-label="Période du graphe">
+        <button type="button" data-h="1">1 h</button>
+        <button type="button" data-h="6">6 h</button>
+        <button type="button" data-h="24">24 h</button>
+        <button type="button" data-h="0" aria-pressed="true">Tout</button>
+      </div>
+    </div>
     <p class="sub" id="peak"></p>
-    <svg class="spark" id="spark" viewBox="0 0 800 90" preserveAspectRatio="none" role="img" aria-label="Requêtes par heure"></svg>
-    <div class="axis"><span id="ax-start"></span><span id="ax-end"></span></div>
+    <div class="chart" id="chart" role="img" aria-label="Requêtes par heure"></div>
+    <div class="ticks" id="ticks" aria-hidden="true"></div>
   </section>
 
   <section aria-labelledby="h-ips">
-    <h2 id="h-ips">IP les plus actives</h2>
-    <div id="ips"></div>
+    <div class="sec-head">
+      <h2 id="h-ips">IP les plus actives</h2>
+      <input type="search" id="f-ips" class="mono" placeholder="Filtrer les IP…" aria-label="Filtrer les IP" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="scroll" id="ips-box"></div>
+    <p class="count" id="ips-count"></p>
   </section>
 
   <section aria-labelledby="h-bans">
-    <h2 id="h-bans">Bans actifs <span class="dim">(tous domaines)</span></h2>
-    <ul class="list" id="bans"></ul>
+    <div class="sec-head">
+      <h2 id="h-bans">Bans actifs <span class="dim">(tous domaines)</span></h2>
+      <input type="search" id="f-bans" placeholder="Filtrer (IP, scénario)…" aria-label="Filtrer les bans" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="scroll" id="bans-box"></div>
+    <p class="count" id="bans-count"></p>
   </section>
 </main>
+
+<div class="tip" id="tip" hidden role="status"></div>
 
 <script>
 // Données issues des logs : uniquement textContent, jamais innerHTML.
 const $ = id => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
+const BANS_SHOWN = 300;
 const form = $("filters");
 let zoneKey = null;
+let state = { hours: 0, ips: [], bans: [] };
 
 function node(tag, text, cls) {
   const e = document.createElement(tag);
@@ -160,7 +193,6 @@ function ipLink(ip) {
 }
 
 function fillZones(zones) {
-  // Ne reconstruit la liste que si les zones changent, pour ne pas fermer le menu ouvert.
   const key = zones.map(z => z[0]).join("|");
   if (key === zoneKey) return;
   zoneKey = key;
@@ -170,60 +202,78 @@ function fillZones(zones) {
   sel.value = zones.some(([z]) => z === cur) ? cur : "";
 }
 
-function drawSpark(pairs) {
-  const svg = $("spark");
-  svg.replaceChildren();
+// "21/Dec/2026:10" -> { day: "21 Dec 2026", hour: "10" }
+function splitLabel(label) {
+  const [date, hour] = label.split(":");
+  return { day: (date || "").replace(/\//g, " "), hour: hour || "" };
+}
+
+function renderChart(pairs) {
+  const box = $("chart"), ticks = $("ticks");
+  box.replaceChildren();
+  ticks.replaceChildren();
   if (!pairs.length) {
-    $("ax-start").textContent = ""; $("ax-end").textContent = ""; $("peak").textContent = "";
+    box.appendChild(msg("Aucune donnée"));
+    $("peak").textContent = "";
     return;
   }
+  const n = pairs.length;
   const max = Math.max(...pairs.map(p => p[1])) || 1;
-  const W = 800, H = 90, pad = 6;
-  const step = pairs.length > 1 ? W / (pairs.length - 1) : W;
-  const pts = pairs.map(([, v], i) => [i * step, H - pad - (v / max) * (H - 2 * pad)]);
+  const peakV = max;
+  const every = Math.max(1, Math.ceil(n / 8));
+  const cols = `repeat(${n}, 1fr)`;
+  box.style.gridTemplateColumns = cols;
+  ticks.style.gridTemplateColumns = cols;
 
-  const base = document.createElementNS(NS, "line");
-  base.setAttribute("x1", 0); base.setAttribute("x2", W);
-  base.setAttribute("y1", H - 0.5); base.setAttribute("y2", H - 0.5);
-  svg.appendChild(base);
+  pairs.forEach(([label, v], i) => {
+    const col = node("div", "", "col" + (v === peakV ? " hot" : ""));
+    col.style.height = Math.max(2, (v / max) * 100) + "%";
+    col.tabIndex = 0;
+    const { day, hour } = splitLabel(label);
+    const tipText = day + " · " + hour + " h — " + v + " requête" + (v > 1 ? "s" : "");
+    col.addEventListener("mouseenter", e => showTip(tipText, e));
+    col.addEventListener("mousemove", e => moveTip(e));
+    col.addEventListener("mouseleave", hideTip);
+    col.addEventListener("focus", () => showTip(tipText, col.getBoundingClientRect()));
+    col.addEventListener("blur", hideTip);
+    box.appendChild(col);
 
-  const line = document.createElementNS(NS, "polyline");
-  line.setAttribute("points", pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" "));
-  svg.appendChild(line);
-
-  const peakIdx = pairs.reduce((b, p, i, a) => (p[1] > a[b][1] ? i : b), 0);
-  const dot = document.createElementNS(NS, "circle");
-  dot.setAttribute("cx", pts[peakIdx][0].toFixed(1));
-  dot.setAttribute("cy", pts[peakIdx][1].toFixed(1));
-  dot.setAttribute("r", 4);
-  svg.appendChild(dot);
-
-  $("ax-start").textContent = pairs[0][0];
-  $("ax-end").textContent = pairs[pairs.length - 1][0];
-  $("peak").textContent = "Pic : " + pairs[peakIdx][1] + " requêtes à " + pairs[peakIdx][0].split(":").pop() + " h";
-}
-
-function renderBans(cs) {
-  const box = $("bans");
-  box.replaceChildren();
-  if (cs.error) { box.appendChild(msg("CrowdSec injoignable : " + cs.error, "err")); return; }
-  if (!cs.decisions.length) { box.appendChild(msg("Aucun ban actif.")); return; }
-  cs.decisions.forEach(x => {
-    const li = node("li");
-    li.appendChild(ipLink(x.value));
-    li.appendChild(node("span", x.scenario || "—", "why"));
-    li.appendChild(node("span", x.duration || "", "dur"));
-    box.appendChild(li);
+    // Échelle : une étiquette toutes les `every` barres ; minuit affiche le jour
+    let text = "";
+    if (i % every === 0) text = hour === "00" ? day.slice(0, 6) : hour + " h";
+    ticks.appendChild(node("div", text, "tick"));
   });
+
+  const peakIdx = pairs.findIndex(p => p[1] === peakV);
+  const pk = splitLabel(pairs[peakIdx][0]);
+  $("peak").textContent = "Pic : " + peakV + " requête" + (peakV > 1 ? "s" : "") + " à " + pk.hour + " h (" + pk.day + ")";
 }
 
-function renderIps(L, bannedSet) {
-  const box = $("ips");
-  box.replaceChildren();
-  if (!L.top_ips.length) { box.appendChild(msg("Aucune requête pour ces filtres.")); return; }
+function showTip(text, pos) {
+  const tip = $("tip");
+  tip.textContent = text;
+  tip.hidden = false;
+  moveTip(pos);
+}
 
-  const errs = new Map(L.errors_by_ip);
-  const susp = new Map(L.suspicious_by_ip);
+function moveTip(pos) {
+  const tip = $("tip");
+  const x = pos.clientX !== undefined ? pos.clientX : pos.left + pos.width / 2;
+  const y = pos.clientY !== undefined ? pos.clientY : pos.top;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+
+function hideTip() { $("tip").hidden = true; }
+
+function renderIps() {
+  const box = $("ips-box");
+  box.replaceChildren();
+  const q = $("f-ips").value.trim().toLowerCase();
+  const rows = state.ips.filter(r => !q || r.ip.toLowerCase().includes(q));
+  $("ips-count").textContent = rows.length + " IP" + (q ? " (filtre actif)" : "");
+  if (!state.ips.length) { box.appendChild(msg("Aucune requête pour ces filtres.")); return; }
+  if (!rows.length) { box.appendChild(msg("Aucune IP ne correspond au filtre.")); return; }
 
   const t = node("table");
   const head = node("tr");
@@ -231,22 +281,55 @@ function renderIps(L, bannedSet) {
     head.appendChild(node("th", h, i > 0 && i < 4 ? "n" : (i === 4 ? "hide" : "")));
   });
   t.appendChild(head);
-
-  L.top_ips.forEach(([ip, n]) => {
+  rows.forEach(r => {
     const tr = node("tr");
-    tr.appendChild(ipLink(ip));
-    tr.appendChild(node("td", n, "n"));
-    tr.appendChild(node("td", errs.get(ip) || 0, "n"));
-    tr.appendChild(node("td", susp.get(ip) || 0, "n"));
-    tr.appendChild(bannedSet.has(ip) ? node("td", "banni", "ban hide") : node("td", "—", "dim hide"));
+    const td0 = node("td", "", "");
+    td0.appendChild(ipLink(r.ip));
+    tr.appendChild(td0);
+    tr.appendChild(node("td", r.n, "n"));
+    tr.appendChild(node("td", r.err, "n"));
+    tr.appendChild(node("td", r.susp, "n"));
+    tr.appendChild(r.banned ? node("td", "banni", "ban hide") : node("td", "—", "dim-cell hide"));
     t.appendChild(tr);
   });
   box.appendChild(t);
 }
 
+function renderBans(cs) {
+  const box = $("bans-box");
+  box.replaceChildren();
+  if (cs.error) {
+    box.appendChild(msg("CrowdSec injoignable : " + cs.error, "err"));
+    $("bans-count").textContent = "";
+    return;
+  }
+  const q = $("f-bans").value.trim().toLowerCase();
+  const rows = state.bans.filter(x => !q ||
+    (x.value || "").toLowerCase().includes(q) ||
+    (x.scenario || "").toLowerCase().includes(q));
+
+  if (!state.bans.length) { box.appendChild(msg("Aucun ban actif.")); $("bans-count").textContent = ""; return; }
+  if (!rows.length) { box.appendChild(msg("Aucun ban ne correspond au filtre.")); $("bans-count").textContent = ""; return; }
+
+  const list = node("ul", "", "list");
+  rows.slice(0, BANS_SHOWN).forEach(x => {
+    const li = node("li");
+    li.appendChild(ipLink(x.value));
+    li.appendChild(node("span", x.scenario || "—", "why"));
+    li.appendChild(node("span", x.duration || "", "dur"));
+    list.appendChild(li);
+  });
+  box.appendChild(list);
+
+  let txt = rows.length + " ban" + (rows.length > 1 ? "s" : "") + (q ? " (filtre actif)" : "");
+  if (rows.length > BANS_SHOWN) txt += " · " + BANS_SHOWN + " affichés, affine le filtre pour le reste";
+  $("bans-count").textContent = txt;
+}
+
 function query() {
   const p = new URLSearchParams();
   for (const [k, v] of new FormData(form)) if (v) p.set(k, v);
+  if (state.hours > 0) p.set("hours", String(state.hours));
   const s = p.toString();
   return s ? "?" + s : "";
 }
@@ -271,8 +354,16 @@ async function refresh() {
       node("b", bans, cs.error ? "" : "ban"), " bans actifs."
     );
 
-    drawSpark(L.per_hour);
-    renderIps(L, bannedSet);
+    renderChart(L.per_hour);
+
+    const susp = new Map(L.suspicious_by_ip);
+    const errs = new Map(L.errors_by_ip);
+    state.ips = L.top_ips.map(([ip, n]) => ({
+      ip, n, err: errs.get(ip) || 0, susp: susp.get(ip) || 0, banned: bannedSet.has(ip),
+    }));
+    renderIps();
+
+    state.bans = cs.decisions || [];
     renderBans(cs);
 
     const st = $("stamp");
@@ -284,6 +375,19 @@ async function refresh() {
     st.textContent = "erreur : " + e.message;
   }
 }
+
+// Boutons de période du graphe
+document.querySelectorAll(".seg button").forEach(b => {
+  b.addEventListener("click", () => {
+    state.hours = parseInt(b.dataset.h, 10) || 0;
+    document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+    refresh();
+  });
+});
+
+// Filtres locaux : pas de nouvel appel réseau
+$("f-ips").addEventListener("input", renderIps);
+$("f-bans").addEventListener("input", () => renderBans({ error: null, decisions: state.bans }));
 
 form.addEventListener("change", refresh);
 form.addEventListener("submit", e => { e.preventDefault(); refresh(); });

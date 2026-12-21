@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -17,6 +18,10 @@ import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
+
+# python -I ne met pas le dossier du script dans sys.path : on l'ajoute explicitement
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8088"))
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -162,10 +167,10 @@ def build_summary(limit, filters):
             "lines_total": len(all_entries),
             "lines_parsed": len(entries),
             "status_classes": dict(classes),
-            "top_ips": ips.most_common(15),
-            "top_paths": paths.most_common(15),
-            "errors_by_ip": errors_by_ip.most_common(15),
-            "suspicious_by_ip": suspicious_by_ip.most_common(15),
+            "top_ips": ips.most_common(100),
+            "top_paths": paths.most_common(100),
+            "errors_by_ip": errors_by_ip.most_common(100),
+            "suspicious_by_ip": suspicious_by_ip.most_common(100),
             "per_hour": per_hour,
         },
         "crowdsec": crowdsec_decisions(),
@@ -204,7 +209,7 @@ def build_detail(ip, limit):
         "total": len(mine),
         "statuses": dict(statuses),
         "zones": zones.most_common(),
-        "paths": paths.most_common(15),
+        "paths": paths.most_common(100),
         "suspicious": suspicious,
         "per_hour": sorted(hours.items(), key=lambda kv: sort_key(kv[0]))[-48:],
         "recent": recent,
@@ -248,13 +253,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False
         return hmac.compare_digest(user, DASH_USER) and hmac.compare_digest(pwd, DASH_PASSWORD)
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, csp=False):
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if csp:  # pages HTML sans JavaScript : aucune ressource externe ni script
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -289,6 +297,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         url = urlparse(self.path)
         q = parse_qs(url.query)
+
+        # Pages HTML rendues par le serveur (sans JavaScript)
+        if url.path == "/":
+            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "ip", "hours", "ipf", "banf")}
+            filters = self._filters_from(q)
+            key = ("ssr-summary", MAX_LINES, tuple(sorted(filters.items())))
+            d = cached(key, lambda: build_summary(MAX_LINES, filters))
+            page = ui.render_index(d, params).encode()
+            return self._send(200, page, "text/html; charset=utf-8", csp=True)
+
+        if url.path == "/ip":
+            ip = q.get("ip", [""])[0][:64].strip()
+            if not ip:
+                return self._send(200, ui.render_detail(None, "").encode(), "text/html; charset=utf-8", csp=True)
+            d = cached(("ssr-detail", MAX_LINES, ip), lambda: build_detail(ip, MAX_LINES))
+            return self._send(200, ui.render_detail(d, ip).encode(), "text/html; charset=utf-8", csp=True)
 
         if url.path == "/api/summary":
             try:
