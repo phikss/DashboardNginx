@@ -300,7 +300,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # Pages HTML rendues par le serveur (sans JavaScript)
         if url.path == "/":
-            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "ip", "hours", "ipf", "banf")}
+            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "ip", "hours", "ipf", "banf", "theme")}
             filters = self._filters_from(q)
             key = ("ssr-summary", MAX_LINES, tuple(sorted(filters.items())))
             d = cached(key, lambda: build_summary(MAX_LINES, filters))
@@ -309,10 +309,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if url.path == "/ip":
             ip = q.get("ip", [""])[0][:64].strip()
+            theme = q.get("theme", [""])[0][:16]
             if not ip:
-                return self._send(200, ui.render_detail(None, "").encode(), "text/html; charset=utf-8", csp=True)
+                return self._send(200, ui.render_detail(None, "", theme).encode(), "text/html; charset=utf-8", csp=True)
             d = cached(("ssr-detail", MAX_LINES, ip), lambda: build_detail(ip, MAX_LINES))
-            return self._send(200, ui.render_detail(d, ip).encode(), "text/html; charset=utf-8", csp=True)
+            return self._send(200, ui.render_detail(d, ip, theme).encode(), "text/html; charset=utf-8", csp=True)
 
         if url.path == "/api/summary":
             try:

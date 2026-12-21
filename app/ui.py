@@ -1,7 +1,8 @@
 """Rendu HTML côté serveur : aucun JavaScript.
 
 Toutes les valeurs issues des logs passent par esc() avant insertion.
-Thème « Ocean Depths » (theme-factory).
+Thème « Ocean Depths » (theme-factory), en mode nuit (défaut) ou jour.
+Le mode est porté par le paramètre d'URL ?theme=jour, comme les filtres.
 """
 import html
 from urllib.parse import quote, urlencode
@@ -9,7 +10,7 @@ from urllib.parse import quote, urlencode
 BANS_SHOWN = 300
 
 CSS = """
-/* Tokens */
+/* Tokens : mode nuit (défaut) */
 :root {
   --bg: #1a2332;          /* navy profond, fond */
   --text: #f1faee;        /* crème, texte principal */
@@ -22,6 +23,16 @@ CSS = """
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --sans: "DejaVu Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --row: 40px;
+}
+/* Mode jour : même palette, inversée (crème en fond, navy en texte) */
+html.jour {
+  --bg: #f1faee;
+  --text: #1a2332;
+  --muted: #2f5d66;
+  --dim: rgba(26, 35, 50, .62);
+  --line: rgba(26, 35, 50, .14);
+  --field: #ffffff;
+  --bar: rgba(26, 35, 50, .22);
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); }
@@ -37,9 +48,13 @@ a { color: var(--text); }
 .nav a { color: var(--dim); text-decoration: none; font-size: 14px; padding: 4px 0; border-bottom: 2px solid transparent; }
 .nav a:hover { color: var(--text); }
 .nav a.on { color: var(--text); border-bottom-color: var(--accent); }
+.side { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .stamp { color: var(--dim); font: 12px var(--mono); }
 .stamp.err { color: var(--muted); }
 .stamp.err::before { content: "● "; color: var(--accent); }
+.theme { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 12px;
+         border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
+.theme:hover { color: var(--text); border-color: var(--muted); }
 
 /* Filtres généraux */
 form.top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin: 40px 0 0; }
@@ -137,8 +152,17 @@ def esc(v):
     return html.escape(str(v), quote=True)
 
 
+def _is_day(theme):
+    return theme == "jour"
+
+
 def _qs(params):
     return urlencode({k: v for k, v in params.items() if v not in ("", None, "0", 0)})
+
+
+def _url(path, params):
+    qs = _qs(params)
+    return f"{path}?{qs}" if qs else path
 
 
 def _hidden(params, exclude=()):
@@ -149,22 +173,27 @@ def _hidden(params, exclude=()):
     )
 
 
-def _ip_link(ip):
-    return f'<a class="ipl" href="/ip?ip={quote(str(ip), safe="")}">{esc(ip)}</a>'
+def _ip_link(ip, theme=""):
+    day = "&theme=jour" if _is_day(theme) else ""
+    return f'<a class="ipl" href="/ip?ip={quote(str(ip), safe="")}{day}">{esc(ip)}</a>'
 
 
-def _page(title, active, body, stamp, err=False):
+def _page(title, active, body, stamp, theme="", toggle="/", err=False):
     recap = ' class="on"' if active == "recap" else ""
     ipcls = ' class="on"' if active == "ip" else ""
     stamp_cls = "stamp err" if err else "stamp"
+    cls = ' class="jour"' if _is_day(theme) else ""
+    nav_params = {"theme": "jour" if _is_day(theme) else ""}
+    label = "Mode nuit" if _is_day(theme) else "Mode jour"
     return (
-        '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
+        f'<!DOCTYPE html><html lang="fr"{cls}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{esc(title)}</title><style>{CSS}</style></head><body><main>"
         '<header class="head"><nav class="nav"><h1>Reverse proxy</h1>'
-        f'<a href="/"{recap}>Récap</a>'
-        f'<a href="/ip"{ipcls}>Détail IP</a></nav>'
-        f'<span class="{stamp_cls}">{esc(stamp)}</span></header>'
+        f'<a href="{esc(_url("/", nav_params))}"{recap}>Récap</a>'
+        f'<a href="{esc(_url("/ip", nav_params))}"{ipcls}>Détail IP</a></nav>'
+        f'<div class="side"><span class="{stamp_cls}">{esc(stamp)}</span>'
+        f'<a class="theme" href="{esc(toggle)}">{label}</a></div></header>'
         f"{body}</main></body></html>"
     )
 
@@ -199,6 +228,7 @@ def render_chart(pairs):
 
 
 def render_index(d, p):
+    theme = p.get("theme", "")
     L, cs = d["logs"], d["crowdsec"]
     err = L["status_classes"].get("4xx", 0) + L["status_classes"].get("5xx", 0)
     bans_n = "?" if cs["error"] else len(cs["decisions"])
@@ -233,7 +263,7 @@ def render_index(d, p):
     periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("0", "Tout")]
     current = p["hours"] or "0"
     seg = "".join(
-        f'<a{" class=" + chr(34) + "on" + chr(34) if current == h else ""} href="/?{_qs({**p, "hours": h})}">{t}</a>'
+        f'<a{" class=\"on\"" if current == h else ""} href="{esc(_url("/", {**p, "hours": h}))}">{t}</a>'
         for h, t in periods
     )
     chart = (
@@ -244,7 +274,9 @@ def render_index(d, p):
     # IP actives
     ipf = p["ipf"].lower()
     rows = [r for r in L["top_ips"] if not ipf or ipf in r[0].lower()]
-    clear = f'<a class="clear" href="/?{_qs({**p, "ipf": ""})}">effacer</a>' if p["ipf"] else ""
+    clear = (
+        f'<a class="clear" href="{esc(_url("/", {**p, "ipf": ""}))}">effacer</a>' if p["ipf"] else ""
+    )
     ip_form = (
         '<form class="pf" method="get">'
         f'{_hidden(p, exclude=("ipf",))}'
@@ -258,7 +290,7 @@ def render_index(d, p):
     else:
         trs = "".join(
             "<tr>"
-            f"<td>{_ip_link(ip)}</td>"
+            f"<td>{_ip_link(ip, theme)}</td>"
             f'<td class="n">{n}</td>'
             f'<td class="n">{errs.get(ip, 0)}</td>'
             f'<td class="n">{susp.get(ip, 0)}</td>'
@@ -298,7 +330,7 @@ def render_index(d, p):
             bans_count = ""
         else:
             items = "".join(
-                f'<li>{_ip_link(x.get("value", ""))}'
+                f'<li>{_ip_link(x.get("value", ""), theme)}'
                 f'<span class="why">{esc(x.get("scenario") or "—")}</span>'
                 f'<span class="dur">{esc(x.get("duration") or "")}</span></li>'
                 for x in matched[:BANS_SHOWN]
@@ -324,22 +356,26 @@ def render_index(d, p):
     lists = f'<section class="pair">{ips}{bans}</section>'
     body = top + summary + chart + lists
     stamp = d["generated_at"] + (" · CrowdSec KO" if cs["error"] else "")
-    return _page("Reverse proxy", "recap", body, stamp, err=bool(cs["error"]))
+    toggle = _url("/", {**p, "theme": "" if _is_day(theme) else "jour"})
+    return _page("Reverse proxy", "recap", body, stamp, theme=theme, toggle=toggle,
+                 err=bool(cs["error"]))
 
 
-def render_detail(d, ip):
+def render_detail(d, ip, theme=""):
+    toggle = _url("/ip", {"ip": ip, "theme": "" if _is_day(theme) else "jour"})
     lookup = (
         '<form class="top" method="get" action="/ip">'
+        f'{_hidden({"theme": theme})}'
         f'<label>Adresse IP<input class="mono" name="ip" value="{esc(ip)}" placeholder="203.0.113.5" autocomplete="off"></label>'
         '<button type="submit">Voir</button></form>'
     )
     if not ip:
         body = lookup + '<p class="msg">Saisis une IP, ou clique sur une IP depuis le récap.</p>'
-        return _page("Détail IP", "ip", body, "")
+        return _page("Détail IP", "ip", body, "", theme=theme, toggle=toggle)
 
     if d is None:
         body = lookup + '<p class="msg err">Données indisponibles.</p>'
-        return _page("Détail IP", "ip", body, "", err=True)
+        return _page("Détail IP", "ip", body, "", theme=theme, toggle=toggle, err=True)
 
     cs = d["crowdsec"]
     st = d["statuses"]
@@ -361,7 +397,7 @@ def render_detail(d, ip):
 
     if not d["total"]:
         body = lookup + summary + verdict + '<p class="msg">Aucune requête pour cette IP dans les logs analysés.</p>'
-        return _page("Détail IP", "ip", body, d["generated_at"])
+        return _page("Détail IP", "ip", body, d["generated_at"], theme=theme, toggle=toggle)
 
     zones = "".join(f'<tr><td class="mono">{esc(z)}</td><td class="n">{n}</td></tr>' for z, n in d["zones"])
     paths = "".join(f'<tr><td class="mono">{esc(p)}</td><td class="n">{n}</td></tr>' for p, n in d["paths"])
@@ -390,4 +426,4 @@ def render_detail(d, ip):
         + f"<tbody>{recent}</tbody></table></div></section>"
     )
     stamp = d["generated_at"] + (" · CrowdSec KO" if cs["error"] else "")
-    return _page("Détail IP", "ip", body, stamp, err=bool(cs["error"]))
+    return _page("Détail IP", "ip", body, stamp, theme=theme, toggle=toggle, err=bool(cs["error"]))
