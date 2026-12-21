@@ -20,7 +20,7 @@ services:
     volumes:
       # Mêmes logs NPMplus que ceux montés dans CrowdSec, en lecture seule
       - type: volume
-        source: npm_logs
+        source: npm_data
         target: /logs
         read_only: true
         volume:
@@ -34,6 +34,5 @@ services:
       - ALL
 
 volumes:
-  npm_logs:
+  npm_data:
     external: true
-    name: ${NPM_VOLUME:-npm_data}

@@ -16,7 +16,7 @@ Ouvrir `http://127.0.0.1:8088` (ou via NPMplus avec une access list).
 
 ## Logs NPMplus
 
-Le dashboard lit les mêmes logs que CrowdSec : le volume `npm_data`, sous-dossier `nginx/logs`, en lecture seule. Ces deux valeurs sont réglables dans `.env` (`NPM_VOLUME`, `NPM_LOGS_SUBPATH`).
+Le dashboard lit les mêmes logs que CrowdSec : le volume `npm_data`, sous-dossier `nginx/logs`, en lecture seule. Le sous-dossier est réglable dans `.env` (`NPM_LOGS_SUBPATH`).
 
 Tous les paramètres sont dans `.env` (voir `.env.example`). `docker compose config` signale tout paramètre obligatoire manquant.
 
