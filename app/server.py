@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "8088"))
 HOST = os.environ.get("HOST", "127.0.0.1")
-LOG_GLOB = os.environ.get("LOG_GLOB", "/logs/*.log")
+LOG_GLOB = os.environ.get("LOG_GLOB", "/logs/access.log*")  # access.log et ses rotations
 MAX_LINES = int(os.environ.get("MAX_LINES", "20000"))  # lignes lues par fichier
 CS_URL = os.environ.get("CROWDSEC_LAPI_URL", "http://127.0.0.1:8080").rstrip("/")
 CS_KEY = os.environ.get("CROWDSEC_BOUNCER_KEY", "")
@@ -26,9 +26,13 @@ DASH_USER = os.environ.get("DASH_USER", "admin")
 DASH_PASSWORD = os.environ.get("DASH_PASSWORD", "")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
-# Format combined-like : IP ... [date] ... "METHODE /chemin" STATUT
-# Valider avec un vrai log NPMplus si le format diffère.
-LINE_RE = re.compile(
+# Format NPMplus (access.log) :
+#   [date] domaine ip temps_reponse "METHODE /chemin HTTP/x" statut octets ...
+NPM_RE = re.compile(
+    r'^\[(?P<time>[^\]]+)\] (?P<zone>\S+) (?P<ip>\S+) \S+ "(?P<method>[A-Z]+) (?P<path>\S*)[^"]*" (?P<status>\d{3})'
+)
+# Format combined (repli) : IP ... [date] ... "METHODE /chemin" STATUT
+COMBINED_RE = re.compile(
     r'^(?P<ip>\S+) .*?\[(?P<time>[^\]]+)\] .*?"(?P<method>[A-Z]+) (?P<path>\S*)[^"]*" (?P<status>\d{3})'
 )
 
@@ -73,12 +77,16 @@ def read_access(limit):
             lines = tail_lines(path, limit)
         except OSError:
             continue
-        zone = zone_of(path)
+        file_zone = zone_of(path)
         for line in lines:
-            m = LINE_RE.match(line)
+            m = NPM_RE.match(line)
+            if m:
+                entries.append(m.groupdict())  # zone = domaine présent dans la ligne
+                continue
+            m = COMBINED_RE.match(line)
             if m:
                 e = m.groupdict()
-                e["zone"] = zone
+                e["zone"] = file_zone  # repli : zone déduite du nom de fichier
                 entries.append(e)
     return entries
 

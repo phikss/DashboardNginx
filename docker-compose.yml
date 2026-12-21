@@ -11,7 +11,7 @@ services:
     environment:
       HOST: ${DASH_BIND:-127.0.0.1}
       PORT: ${DASH_PORT:-8088}
-      LOG_GLOB: ${LOG_GLOB:-/logs/*.log}
+      LOG_GLOB: ${LOG_GLOB:-/logs/access.log*}
       MAX_LINES: ${MAX_LINES:-20000}
       CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-http://127.0.0.1:8080}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?Définir CROWDSEC_BOUNCER_KEY dans .env}
