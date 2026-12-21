@@ -1,28 +1,30 @@
+name: ${COMPOSE_PROJECT_NAME:-sec-dashboard}
+
 services:
   sec-dashboard:
     build: .
-    image: nginx-sec-dashboard:latest
-    restart: unless-stopped
-    # Réseau de l'hôte : CrowdSec publie son API sur 127.0.0.1:8080 et le
-    # dashboard la joint directement. Le serveur n'écoute que sur 127.0.0.1.
+    image: ${DASH_IMAGE:-nginx-sec-dashboard:latest}
+    container_name: ${DASH_CONTAINER_NAME:-sec-dashboard}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    # Réseau de l'hôte : CrowdSec publie son API en local, le dashboard la joint directement.
     network_mode: host
     environment:
-      HOST: 127.0.0.1
+      HOST: ${DASH_BIND:-127.0.0.1}
       PORT: ${DASH_PORT:-8088}
-      LOG_GLOB: /logs/*.log
-      CROWDSEC_LAPI_URL: http://127.0.0.1:8080
+      LOG_GLOB: ${LOG_GLOB:-/logs/*.log}
+      MAX_LINES: ${MAX_LINES:-20000}
+      CROWDSEC_LAPI_URL: ${CROWDSEC_LAPI_URL:-http://127.0.0.1:8080}
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?Définir CROWDSEC_BOUNCER_KEY dans .env}
       DASH_USER: ${DASH_USER:-admin}
       DASH_PASSWORD: ${DASH_PASSWORD:?Définir DASH_PASSWORD dans .env}
-      MAX_LINES: ${MAX_LINES:-20000}
     volumes:
-      # Même sous-dossier que CrowdSec, en lecture seule
+      # Mêmes logs NPMplus que ceux montés dans CrowdSec, en lecture seule
       - type: volume
-        source: npm_data
+        source: npm_logs
         target: /logs
         read_only: true
         volume:
-          subpath: nginx/logs
+          subpath: ${NPM_LOGS_SUBPATH:-nginx/logs}
     read_only: true
     tmpfs:
       - /tmp
@@ -32,5 +34,6 @@ services:
       - ALL
 
 volumes:
-  npm_data:
+  npm_logs:
     external: true
+    name: ${NPM_VOLUME:-npm_data}
