@@ -58,6 +58,9 @@ a { color: var(--text); }
 .theme { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 12px;
          border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
 .theme:hover { color: var(--text); border-color: var(--muted); }
+.theme { display: inline-flex; align-items: center; gap: 6px; }
+.theme svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+             stroke-linecap: round; stroke-linejoin: round; }
 
 /* Filtres généraux */
 form.top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin: 40px 0 0; }
@@ -198,7 +201,14 @@ def _page(title, active, body, stamp, theme="", toggle="/", err=False):
     stamp_cls = "stamp err" if err else "stamp"
     cls = ' class="jour"' if _is_day(theme) else ""
     nav_params = {"theme": "jour" if _is_day(theme) else ""}
-    label = "Mode nuit" if _is_day(theme) else "Mode jour"
+    sun = (
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/>'
+        '<path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2'
+        'M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+    )
+    moon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>'
+    # Le logo montre le mode vers lequel le bouton bascule
+    label = moon + "Mode nuit" if _is_day(theme) else sun + "Mode jour"
     return (
         f'<!DOCTYPE html><html lang="fr"{cls}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -503,6 +513,13 @@ def render_geo(d, p):
         return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
 
     n_countries = len(d["countries"])
+    cc_filter = ""
+    if d.get("country"):
+        names = {r["cc"]: r["name"] for r in d["countries"]}
+        cc_filter = (
+            f'<p class="msg">Filtre pays : <b>{esc(names.get(d["country"], d["country"]))}</b> · '
+            f'<a href="{esc(_url("/geo", {**p, "country": ""}))}">afficher tous les pays</a></p>'
+        )
     summary = (
         f'<p class="summary"><b>{n_countries}</b> pays pour <b>{d["ip_count"]}</b> IP, '
         f'<b>{d["unlocated"]}</b> sans localisation.</p>'
@@ -518,7 +535,8 @@ def render_geo(d, p):
 
     country_rows = "".join(
         "<tr>"
-        f'<td>{esc(r["name"])} <span class="dim mono">{esc(r["cc"])}</span></td>'
+        f'<td><a href="{esc(_url("/geo", {**p, "country": r["cc"]}))}">{esc(r["name"])}</a> '
+        f'<span class="dim">{esc(r["cc"])}</span></td>'
         f'<td class="n">{r["requests"]}</td>'
         f'<td class="hide"><span class="barh"><i style="width:{min(100, r["share"])}%"></i></span></td>'
         f'<td class="n">{r["ips"]}</td>'
@@ -568,7 +586,7 @@ def render_geo(d, p):
 
     attribution = f'<p class="count">{esc(d.get("geo_attr", ""))}</p>' if d.get("geo_attr") else ""
     body = (
-        top + summary + period_bar + render_map(d["points"]) + countries
+        top + cc_filter + summary + period_bar + render_map(d["points"], p) + countries
         + f'<section class="pair">{cities}{ips}</section>'
         + render_block_form(theme)
         + attribution
@@ -576,7 +594,7 @@ def render_geo(d, p):
     return _page("Géo", "geo", body, stamp, theme=theme, toggle=toggle, err=err)
 
 
-def render_map(points):
+def render_map(points, base=None):
     """Carte du monde en SVG inline : un cercle par ville, rayon selon les requêtes."""
     grat = []
     for x in range(0, 361, 30):
@@ -593,7 +611,10 @@ def render_map(points):
             y = 90 - p["lat"]
             r = 0.9 + 3.6 * math.sqrt(p["requests"] / mx)
             tip = f'{p["label"]} · {p["requests"]} requête{"s" if p["requests"] > 1 else ""}'
-            dots.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}"><title>{esc(tip)}</title></circle>')
+            href = esc(_url("/geo", {**(base or {}), "country": p["cc"]}))
+            dots.append(
+                f'<a href="{href}"><circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}"><title>{esc(tip)}</title></circle></a>'
+            )
         plot = "".join(dots)
     return (
         '<section><div class="sec-head"><h2>Carte</h2>'

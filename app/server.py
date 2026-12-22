@@ -83,31 +83,72 @@ def zone_of(path):
     return name
 
 
-def read_access(limit):
+_file_cache = {}  # chemin -> (signature, entrées parsées)
+_file_lock = threading.Lock()
+
+
+def _parse_file(path, limit):
+    file_zone = zone_of(path)
     entries = []
-    for path in sorted(glob.glob(LOG_GLOB)):
-        try:
-            lines = tail_lines(path, limit)
-        except OSError:
-            continue
-        file_zone = zone_of(path)
-        for line in lines:
-            m = NPM_RE.match(line)
-            if m:
-                entries.append(m.groupdict())  # zone = domaine présent dans la ligne
-                continue
+    for line in tail_lines(path, limit):
+        m = NPM_RE.match(line)
+        if m:
+            e = m.groupdict()  # zone = domaine présent dans la ligne
+        else:
             m = COMBINED_RE.match(line)
-            if m:
-                e = m.groupdict()
-                e["zone"] = file_zone  # repli : zone déduite du nom de fichier
-                entries.append(e)
+            if not m:
+                continue
+            e = m.groupdict()
+            e["zone"] = file_zone  # repli : zone déduite du nom de fichier
+        t = parse_time(e["time"])
+        e["ts"] = t.timestamp() if t else 0.0  # converti une seule fois
+        entries.append(e)
     return entries
 
 
+def read_access(limit):
+    """Entrées de tous les fichiers. Un fichier n'est reparsé que s'il a changé (taille ou date)."""
+    paths = sorted(glob.glob(LOG_GLOB))
+    with _file_lock:
+        for stale in set(_file_cache) - set(paths):  # fichiers effacés par la rotation
+            del _file_cache[stale]
+    out = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = (st.st_size, st.st_mtime_ns, limit)
+        with _file_lock:
+            hit = _file_cache.get(path)
+        if hit and hit[0] == sig:
+            out.extend(hit[1])
+            continue
+        try:
+            entries = _parse_file(path, limit)
+        except OSError:
+            continue
+        with _file_lock:
+            _file_cache[path] = (sig, entries)
+        out.extend(entries)
+    return out
+
+
+_TIME_RE = re.compile(r"(\d{2})/(\w{3})/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})")
+_MONTHS = {m: i for i, m in enumerate(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+
+
 def parse_time(s):
+    """Date du format nginx, sans strptime (beaucoup plus lent sur 20 000 lignes)."""
+    m = _TIME_RE.fullmatch(s)
+    if not m:
+        return None
     try:
-        return datetime.strptime(s, "%d/%b/%Y:%H:%M:%S %z")
-    except ValueError:
+        offset = timedelta(hours=int(m[8]), minutes=int(m[9]))
+        tz = timezone(offset if m[7] == "+" else -offset)
+        return datetime(int(m[3]), _MONTHS[m[2]], int(m[1]), int(m[4]), int(m[5]), int(m[6]), tzinfo=tz)
+    except (KeyError, ValueError):
         return None
 
 
@@ -120,8 +161,8 @@ def apply_filters(entries, f):
     if f.get("ip"):
         out = [e for e in out if e["ip"] == f["ip"]]
     if f.get("hours"):
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=f["hours"])
-        out = [e for e in out if (t := parse_time(e["time"])) and t >= cutoff]
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=f["hours"])).timestamp()
+        out = [e for e in out if e.get("ts", 0.0) >= cutoff]
     return out
 
 
@@ -241,7 +282,7 @@ def geo_reader():
     return _geo_reader
 
 
-def build_geo(limit, filters):
+def build_geo(limit, filters, country=""):
     """Agrégation par pays, ville et IP, avec scans et bans CrowdSec."""
     all_entries = read_access(limit)
     entries = apply_filters(all_entries, filters)
@@ -254,6 +295,8 @@ def build_geo(limit, filters):
     banned = {d.get("value") for d in cs["decisions"]}
 
     located = {ip: (geoip.locate(reader, ip) if reader else None) for ip in ips}
+    if country:  # filtre pays (clic sur la carte ou dans le tableau)
+        ips = Counter({ip: n for ip, n in ips.items() if (located[ip] or {}).get("cc") == country})
     unlocated = sum(1 for ip in ips if not located[ip])
 
     countries = {}  # cc -> agrégats
@@ -274,7 +317,7 @@ def build_geo(limit, filters):
             if loc.get("lat") is not None and loc.get("lon") is not None:
                 city_xy[key] = (loc["lat"], loc["lon"])
     points = [
-        {"lat": city_xy[k][0], "lon": city_xy[k][1], "label": f"{k[0]}, {k[2]}", "requests": n}
+        {"lat": city_xy[k][0], "lon": city_xy[k][1], "label": f"{k[0]}, {k[2]}", "requests": n, "cc": k[1]}
         for k, n in cities.most_common(200) if k in city_xy
     ]
 
@@ -300,6 +343,7 @@ def build_geo(limit, filters):
                          if os.path.isdir(os.path.dirname(GEOIP_DB)) else None),
         "zones": Counter(e["zone"] for e in all_entries).most_common(),
         "ip_count": len(ips),
+        "country": country,
         "unlocated": unlocated,
         "crowdsec_error": cs["error"],
         "countries": country_rows,
@@ -417,10 +461,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._send(200, page, "text/html; charset=utf-8", csp=True)
 
         if url.path == "/geo":
-            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "hours", "theme")}
+            params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "hours", "theme", "country")}
+            country = params["country"].upper() if re.fullmatch(r"[A-Za-z]{2}", params["country"]) else ""
+            params["country"] = country
             filters = self._filters_from(q)
-            key = ("ssr-geo", MAX_LINES, tuple(sorted(filters.items())))
-            d = cached(key, lambda: build_geo(MAX_LINES, filters))
+            key = ("ssr-geo", MAX_LINES, tuple(sorted(filters.items())), country)
+            d = cached(key, lambda: build_geo(MAX_LINES, filters, country))
             return self._send(200, ui.render_geo(d, params).encode(), "text/html; charset=utf-8", csp=True)
 
         if url.path == "/ip":
