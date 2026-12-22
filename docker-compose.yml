@@ -20,7 +20,7 @@ services:
       CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY:?Définir CROWDSEC_BOUNCER_KEY dans .env}
       DASH_USER: ${DASH_USER:-admin}
       DASH_PASSWORD: ${DASH_PASSWORD:?Définir DASH_PASSWORD dans .env}
-      GEOIP_DB: ${GEOIP_DB:-/geoip/dbip-city-lite.mmdb}
+      GEOIP_DB: ${GEOIP_DB:-/geoip/GeoLite2-Country.mmdb}
       GEOIP_AUTO: ${GEOIP_AUTO:-1}
     volumes:
       # Mêmes logs NPMplus que ceux montés dans CrowdSec, en lecture seule
@@ -31,10 +31,13 @@ services:
         volume:
           subpath: ${NPM_LOGS_SUBPATH:-nginx/logs}
       # Base DB-IP Lite téléchargée au démarrage (GEOIP_AUTO=0 pour la désactiver).
-      # Inscriptible : le dashboard y écrit la base téléchargée.
-      - type: bind
-        source: ${GEOIP_DIR:-./geoip}
+      # Même sous-dossier que NPMplus lit (/data/goaccess/geoip) : partage par le volume npm_data.
+      # Inscriptible : seul le dashboard y écrit la base, NPMplus la lit.
+      - type: volume
+        source: npm_data
         target: /geoip
+        volume:
+          subpath: goaccess/geoip
     read_only: true
     tmpfs:
       - /tmp

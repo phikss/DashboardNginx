@@ -627,14 +627,14 @@ def render_map(points, base=None):
     )
 
 
-NGINX_MMDB = "/etc/nginx/geoip/GeoLite2-City.mmdb"  # chemin vu depuis nginx (NPMplus)
+NGINX_MMDB = "/data/goaccess/geoip/GeoLite2-Country.mmdb"  # chemin lu par NPMplus (image zoeyvid/npmplus)
 
 
 def nginx_geo_block(codes, mmdb=NGINX_MMDB):
     """Texte nginx de blocage par pays. Aucune écriture : l'utilisateur le colle lui-même."""
     lines = [
         "# Blocage par pays, généré par le dashboard. Rien n'est appliqué automatiquement.",
-        "# 1) Bloc http : module ngx_http_geoip2 requis, base GeoLite2-City visible par nginx.",
+        "# 1) Bloc http, dans /opt/npmplus/custom_nginx/http_top.conf (NGINX_LOAD_GEOIP2_MODULE=true requis).",
         f"geoip2 {mmdb} {{",
         "    $geoip2_country_code country iso_code;",
         "}",
@@ -646,7 +646,7 @@ def nginx_geo_block(codes, mmdb=NGINX_MMDB):
     lines += [
         "}",
         "",
-        "# 2) Bloc server de l'hôte à protéger :",
+        "# 2) Onglet Advanced de l'hôte (ou custom_nginx/server_proxy.conf pour tous les hôtes) :",
         "if ($geo_blocked) {",
         "    return 403;",
         "}",
@@ -684,8 +684,8 @@ def render_geo_config(codes, invalid, theme=""):
         + '<section><div class="sec-head"><h2>Configuration nginx</h2></div>'
         + f'<pre class="conf">{esc(nginx_geo_block(codes))}</pre></section>'
         + '<section><div class="sec-head"><h2>Avant de coller</h2></div>'
-        + '<p class="msg">Le module ngx_http_geoip2 doit être présent dans nginx, et la base GeoLite2 '
-        + "montée dans le conteneur NPMplus au chemin indiqué. Le blocage se base sur l'IP de connexion "
+        + '<p class="msg">Dans NPMplus, mets NGINX_LOAD_GEOIP2_MODULE=true et monte la base dans '
+        + "/data/goaccess/geoip/ sous le nom indiqué. Le blocage se base sur l'IP de connexion "
         + "($remote_addr) : derrière un autre relais, elle peut être celle du relais.</p>"
         + f'<p class="msg"><a href="{esc(back)}">Retour à la page Géo</a></p></section>'
     )

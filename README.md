@@ -52,5 +52,6 @@ La page `/geo` et la localisation des IP utilisent la base DB-IP Lite (licence C
 
 - Désactiver le téléchargement : `GEOIP_AUTO=0`. Dans ce cas, place toi-même une base MMDB au chemin `GEOIP_DB`.
 - Le téléchargement est contrôlé : fichier temporaire, validation de la base, puis remplacement atomique. Une base invalide ne remplace jamais la base existante.
-- Le dossier `geoip/` doit être inscriptible par le conteneur. Il n'est pas commité (voir `.gitignore`).
+- La base est écrite dans `goaccess/geoip/` du volume `npm_data`, le même dossier que NPMplus lit (`/data/goaccess/geoip/`). Le dossier doit exister. Rien n'est commité (voir `.gitignore`).
+- Après une mise à jour mensuelle, recharge NPMplus pour qu'il prenne la nouvelle base.
 - Si le téléchargement échoue, la page Géo affiche la cause.
