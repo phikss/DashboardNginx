@@ -6,6 +6,7 @@ import base64
 import functools
 import glob
 import hmac
+import ipaddress
 import http.server
 import json
 import os
@@ -152,8 +153,19 @@ def parse_time(s):
         return None
 
 
+def _is_public(ip):
+    """Faux pour LAN (privé), loopback et link-local. Une IP illisible reste visible."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return not (a.is_private or a.is_loopback or a.is_link_local)
+
+
 def apply_filters(entries, f):
     out = entries
+    if f.get("public"):
+        out = [e for e in out if _is_public(e["ip"])]
     if f.get("zone"):
         out = [e for e in out if e["zone"] == f["zone"]]
     if f.get("cls"):
@@ -416,6 +428,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ip = q.get("ip", [""])[0][:64]
         if ip:
             f["ip"] = ip
+        if q.get("lan", [""])[-1] != "show":  # par défaut : LAN masqué
+            f["public"] = True
         try:
             hours = int(q.get("hours", ["1"])[0])  # défaut : 1 h, « all » = tout
         except ValueError:
@@ -438,6 +452,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Pages HTML rendues par le serveur (sans JavaScript)
         if url.path == "/":
             params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "ip", "hours", "ipf", "banf", "theme")}
+            params["lan"] = "show" if q.get("lan", [""])[-1] == "show" else ""
             params["hours"] = q.get("hours", ["1"])[0][:64]
             filters = self._filters_from(q)
             key = ("ssr-summary", MAX_LINES, tuple(sorted(filters.items())))
@@ -463,6 +478,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if url.path == "/geo":
             params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "hours", "theme", "country")}
+            params["lan"] = "show" if q.get("lan", [""])[-1] == "show" else ""
             params["hours"] = q.get("hours", ["1"])[0][:64]
             country = params["country"].upper() if re.fullmatch(r"[A-Za-z]{2}", params["country"]) else ""
             params["country"] = country

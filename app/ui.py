@@ -271,11 +271,11 @@ def render_index(d, p):
     )
     top = (
         '<form class="top" method="get">'
-        f'{_hidden(p, exclude=("zone", "cls", "ip"))}'
+        f'{_hidden(p, exclude=("zone", "cls", "ip", "lan"))}'
         f'<label>Zone<select name="zone">{zone_opts}</select></label>'
         f'<label>Statut<select name="cls">{cls_opts}</select></label>'
         f'<label>IP exacte<input class="mono" name="ip" value="{esc(p["ip"])}" placeholder="203.0.113.5" autocomplete="off"></label>'
-        '<button type="submit">Appliquer</button></form>'
+        f'{lan_box(p)}<button type="submit">Appliquer</button></form>'
     )
 
     ban_mark = ' class="ban"' if not cs["error"] else ""
@@ -484,10 +484,10 @@ def render_geo(d, p):
     )
     top = (
         '<form class="top" method="get" action="/geo">'
-        f'{_hidden(p, exclude=("zone", "cls"))}'
+        f'{_hidden(p, exclude=("zone", "cls", "lan"))}'
         f'<label>Zone<select name="zone">{zone_opts}</select></label>'
         f'<label>Statut<select name="cls">{cls_opts}</select></label>'
-        '<button type="submit">Appliquer</button></form>'
+        f'{lan_box(p)}<button type="submit">Appliquer</button></form>'
     )
 
     if not d["db_ok"]:
@@ -720,4 +720,15 @@ def render_scan_form(d, theme=""):
         + f"<tbody>{trs}</tbody></table></div>"
         + '<p style="margin-top:16px"><button type="submit">Générer la config pour les pays cochés</button></p>'
         + "</form></section>"
+    )
+
+
+def lan_box(p):
+    """Case « Masquer le LAN » : envoie lan=hide quand elle est cochée."""
+    checked = "" if p.get("lan") == "show" else " checked"
+    # Décochée, la case n'envoie rien : le champ caché « show » garantit lan=show dans ce cas.
+    return (
+        '<label style="flex-direction:row;align-items:center;gap:8px;min-height:36px">'
+        '<input type="hidden" name="lan" value="show">'
+        f'<input type="checkbox" name="lan" value="hide"{checked} style="min-height:0"> Masquer le LAN</label>'
     )
