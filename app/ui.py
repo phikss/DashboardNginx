@@ -285,7 +285,7 @@ def render_index(d, p):
         f'<span{ban_mark}><b>{esc(bans_n)}</b> bans actifs</span>.</p>'
     )
 
-    periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("0", "Tout")]
+    periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("all", "Tout")]
     current = p["hours"] or "0"
     seg = "".join(
         f'<a{" class=\"on\"" if current == h else ""} href="{esc(_url("/", {**p, "hours": h}))}">{t}</a>'
@@ -525,7 +525,7 @@ def render_geo(d, p):
         f'<b>{d["unlocated"]}</b> sans localisation.</p>'
     )
 
-    periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("0", "Tout")]
+    periods = [("1", "1 h"), ("6", "6 h"), ("24", "24 h"), ("all", "Tout")]
     current = p["hours"] or "0"
     seg = "".join(
         f'<a{" class=\"on\"" if current == h else ""} href="{esc(_url("/geo", {**p, "hours": h}))}">{t}</a>'
@@ -588,6 +588,7 @@ def render_geo(d, p):
     body = (
         top + cc_filter + summary + period_bar + render_map(d["points"], p) + countries
         + f'<section class="pair">{cities}{ips}</section>'
+        + render_scan_form(d, theme)
         + render_block_form(theme)
         + attribution
     )
@@ -690,3 +691,33 @@ def render_geo_config(codes, invalid, theme=""):
         + f'<p class="msg"><a href="{esc(back)}">Retour à la page Géo</a></p></section>'
     )
     return _page("Config nginx", "geo", body, "", theme=theme, toggle=toggle)
+
+
+def render_scan_form(d, theme=""):
+    """Pays qui sondent le site (scans), avec une case par pays : la config est générée pour les cases cochées."""
+    rows = sorted((r for r in d.get("countries", []) if r.get("scans", 0) > 0),
+                  key=lambda r: r["scans"], reverse=True)[:30]
+    head = '<section><div class="sec-head"><h2>Pays qui sondent le site</h2><span class="dim">cocher pour bloquer</span></div>'
+    if not rows:
+        return head + '<p class="msg">Aucun pays avec des chemins de scan pour ces filtres.</p></section>'
+    trs = "".join(
+        "<tr>"
+        f'<td><label style="flex-direction:row;align-items:center;gap:8px">'
+        f'<input type="checkbox" name="c" value="{esc(r["cc"])}" style="min-height:0"> '
+        f'{esc(r["name"])} <span class="dim">{esc(r["cc"])}</span></label></td>'
+        f'<td class="n">{r["scans"]}</td>'
+        f'<td class="n hide">{r["requests"]}</td>'
+        f'<td class="n hide">{r["bans"]}</td>'
+        "</tr>"
+        for r in rows
+    )
+    return (
+        head
+        + '<form method="get" action="/geo/config">'
+        + f'{_hidden({"theme": theme})}'
+        + '<div class="scroll"><table><thead><tr><th>Pays</th><th class="n">Scans</th>'
+        + '<th class="n hide">Requêtes</th><th class="n hide">Bans</th></tr></thead>'
+        + f"<tbody>{trs}</tbody></table></div>"
+        + '<p style="margin-top:16px"><button type="submit">Générer la config pour les pays cochés</button></p>'
+        + "</form></section>"
+    )

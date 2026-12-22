@@ -417,7 +417,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if ip:
             f["ip"] = ip
         try:
-            hours = int(q.get("hours", ["0"])[0])
+            hours = int(q.get("hours", ["1"])[0])  # défaut : 1 h, « all » = tout
         except ValueError:
             hours = 0
         if hours > 0:
@@ -438,6 +438,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Pages HTML rendues par le serveur (sans JavaScript)
         if url.path == "/":
             params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "ip", "hours", "ipf", "banf", "theme")}
+            params["hours"] = q.get("hours", ["1"])[0][:64]
             filters = self._filters_from(q)
             key = ("ssr-summary", MAX_LINES, tuple(sorted(filters.items())))
             d = cached(key, lambda: build_summary(MAX_LINES, filters))
@@ -446,7 +447,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if url.path == "/geo/config":
             theme = q.get("theme", [""])[0][:16]
-            raw = q.get("c", [""])[0][:200]
+            raw = " ".join(q.get("c", []))[:200]  # plusieurs cases cochées : c=CN&c=RU
             codes, invalid = [], []
             for tok in re.split(r"[\s,;]+", raw.upper()):
                 if not tok:
@@ -462,6 +463,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if url.path == "/geo":
             params = {k: q.get(k, [""])[0][:64] for k in ("zone", "cls", "hours", "theme", "country")}
+            params["hours"] = q.get("hours", ["1"])[0][:64]
             country = params["country"].upper() if re.fullmatch(r"[A-Za-z]{2}", params["country"]) else ""
             params["country"] = country
             filters = self._filters_from(q)
